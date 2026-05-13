@@ -1,30 +1,36 @@
 # wechat_publish
 
-An automated tool for publishing "Qingyan Daily" emails to a WeChat Official Account. This project extracts daily newsletters from a QQ mailbox and publishes them to the WeChat MP draft box using Playwright automation within a Dockerized environment.
+An automated tool for publishing "Qingyan Daily" emails to a WeChat Official Account. It extracts newsletters from a QQ mailbox via IMAP and publishes them to the WeChat MP draft box using Playwright automation within a Dockerized environment.
 
 ## 🚀 Features
 
-- **Automated Extraction**: Automatically fetches the latest "Qingyan Daily" emails from a specified QQ mailbox folder via IMAP.
-- **Isolated Execution**: Deployed using Docker to prevent host environment pollution and ensure consistent Playwright browser runtime.
-- **Session Persistence**: Supports saving login states (Cookies & LocalStorage) to significantly reduce the frequency of QR code scans.
-- **Robust Design**: Includes session health checks, QR code capture, and diagnostic screenshot capabilities.
-- **Historical Backfill**: Supports batch syncing of historical emails to the WeChat draft box.
+- **Automated Extraction**: Fetches the latest "Qingyan Daily" newsletters from QQ mailbox automatically.
+- **Isolated Execution**: Dockerized Playwright environment ensures runtime consistency and host cleanliness.
+- **Session Persistence**: Saves login states (Cookies & LocalStorage) to minimize QR code scanning.
+- **Robust Design**: Includes session health checks, QR code capture, and diagnostic screenshots.
+- **Historical Backfill**: Supports batch syncing of historical emails.
+- **Security**: Sensitive credentials are decoupled into a `config.json` file.
 
 ## 🛠️ Software Architecture
 
 **Workflow:**
-`QQ Mailbox (IMAP)` $\rightarrow$ `qingyan_daily.py (Extract & Save)` $\rightarrow$ `wechat_qingyan_publish.py (Playwright Automation)` $\rightarrow$ `WeChat MP Draft Box`
+`QQ Mailbox (IMAP)` $\rightarrow$ `qingyan_daily.py` $\rightarrow$ `config.json` (Config Read) $\rightarrow$ `wechat_qingyan_publish.py` $\rightarrow$ `WeChat MP Draft Box`
 
 ## 📦 Quick Start
 
 ### 1. Prerequisites
-- Install [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/).
+- [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/).
 
 ### 2. Configuration
-Edit the email settings in `scripts/qingyan_daily.py`:
-- `EMAIL_ACCOUNT`: Your QQ email address.
-- `EMAIL_PASSWORD`: Your QQ email authorization code.
-- `QINGYAN_FOLDER`: The folder ID where the newsletters are stored.
+Create a `config.json` in the project root (ignored by git):
+
+```json
+{
+  "EMAIL_ACCOUNT": "your_email@qq.com",
+  "EMAIL_PASSWORD": "your_password",
+  "QINGYAN_FOLDER": "folder_id"
+}
+```
 
 ### 3. Deployment & Execution
 
@@ -34,14 +40,13 @@ cd ~/claude_workspace/wechat_publish
 docker compose build
 ```
 
-#### Initial Login (QR Scan)
-Run the following command and complete the login via the QR code (check logs or `auth/qrcode.png`):
+#### QR Code Login
+Run the command to generate/capture the login QR code (`auth/qrcode.png`):
 ```bash
 docker compose run --rm wechat-publisher python3 /app/scripts/wechat_auth_capture.py
 ```
 
-#### Execute Publication
-Publish the latest newsletter to the Official Account:
+#### Publish
 ```bash
 docker compose run --rm wechat-publisher python3 /app/scripts/wechat_qingyan_publish.py
 ```
@@ -59,22 +64,12 @@ docker compose run --rm wechat-publisher python3 /app/scripts/wechat_qingyan_pub
 
 ```text
 wechat_publish/
-├── docker-compose.yml       # Docker Compose config
-├── scripts/                 # Core logic scripts
+├── config.json              # Sensitive credentials (create manually)
+├── docker-compose.yml       # Docker compose setup
+├── scripts/                 # Core scripts
 │   ├── qingyan_daily.py            # Email extraction
-│   ├── wechat_qingyan_publish.py   # Main automation script
-│   ├── wechat_auth_capture.py      # Auth capture
-│   └── wechat_login.py             # Session check
-├── docker/                  # Docker build files
-│   ├── Dockerfile
-│   └── entrypoint.sh
-├── auth/                    # Session and QR code storage
-└── qingyan_output/          # Email content cache (txt/html)
+│   ├── wechat_qingyan_publish.py   # Publication logic
+│   └── ...
+├── auth/                    # Session/Auth storage
+└── qingyan_output/          # Cache storage
 ```
-
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create a feature branch `feat_xxx`
-3. Commit and push your changes
-4. Submit a Pull Request
