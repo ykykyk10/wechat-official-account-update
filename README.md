@@ -1,37 +1,75 @@
 # wechat_publish
 
-#### 介绍
-微信个人公众号发布脚本
+清言日报微信公众号自动发布工具。项目通过 IMAP 自动提取 QQ 邮箱中的「清言日报」，并利用 Docker 容器化环境下的 Playwright 进行自动化草稿发布。
 
-#### 软件架构
-软件架构说明
+## 🚀 功能特性
 
+- **自动化提取**：自动监测 QQ 邮箱指定文件夹并提取最新日报内容。
+- **隔离运行**：基于 Docker 的 Playwright 环境，保证运行环境稳定且不污染宿主机。
+- **Session 持久化**：支持登录凭证持久化（Cookies & LocalStorage），显著减少扫码频率。
+- **鲁棒性设计**：内置状态监测、二维码捕获及异常诊断截图。
+- **历史回填**：支持批量同步历史邮件至公众号草稿箱。
+- **智能配置**：敏感凭证已分离至 `config.json`，提升安全性。
 
-#### 安装教程
+## 🛠️ 软件架构
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+**工作流：**
+`QQ 邮箱 (IMAP)` $\rightarrow$ `qingyan_daily.py` $\rightarrow$ `config.json` (配置读取) $\rightarrow$ `wechat_qingyan_publish.py` $\rightarrow$ `微信公众号草稿箱`
 
-#### 使用说明
+## 📦 快速开始
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+### 1. 前置条件
+- 安装 [Docker](https://docs.docker.com/get-docker/) 和 [Docker Compose](https://docs.docker.com/compose/install/)。
 
-#### 参与贡献
+### 2. 配置
+将敏感配置从脚本分离至项目根目录下的 `config.json`（该文件已在 `.gitignore` 中忽略，请参考示例创建）：
 
-1.  Fork 本仓库
-2.  新建 Feat_xxx 分支
-3.  提交代码
-4.  新建 Pull Request
+```json
+{
+  "EMAIL_ACCOUNT": "your_email@qq.com",
+  "EMAIL_PASSWORD": "your_password",
+  "QINGYAN_FOLDER": "folder_id"
+}
+```
 
+### 3. 部署与运行
 
-#### 特技
+#### 构建镜像
+```bash
+cd ~/claude_workspace/wechat_publish
+docker compose build
+```
 
-1.  使用 Readme\_XXX.md 来支持不同的语言，例如 Readme\_en.md, Readme\_zh.md
-2.  Gitee 官方博客 [blog.gitee.com](https://blog.gitee.com)
-3.  你可以 [https://gitee.com/explore](https://gitee.com/explore) 这个地址来了解 Gitee 上的优秀开源项目
-4.  [GVP](https://gitee.com/gvp) 全称是 Gitee 最有价值开源项目，是综合评定出的优秀开源项目
-5.  Gitee 官方提供的使用手册 [https://gitee.com/help](https://gitee.com/help)
-6.  Gitee 封面人物是一档用来展示 Gitee 会员风采的栏目 [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+#### 登录扫码
+执行以下命令捕获微信公众号登录二维码（`auth/qrcode.png`）：
+```bash
+docker compose run --rm wechat-publisher python3 /app/scripts/wechat_auth_capture.py
+```
+
+#### 执行发布
+```bash
+docker compose run --rm wechat-publisher python3 /app/scripts/wechat_qingyan_publish.py
+```
+
+## ⌨️ 常用命令
+
+| 功能 | 命令 |
+| :--- | :--- |
+| **发布日报** | `docker compose run --rm wechat-publisher python3 /app/scripts/wechat_qingyan_publish.py` |
+| **检查登录态** | `docker compose run --rm wechat-publisher python3 /app/scripts/wechat_login.py` |
+| **重新登录** | `docker compose run --rm wechat-publisher python3 /app/scripts/wechat_auth_capture.py` |
+| **批量回填** | `docker compose run --rm wechat-publisher python3 /app/scripts/batch_qingyan_drafts.py` |
+
+## 📂 目录结构
+
+```text
+wechat_publish/
+├── config.json              # 敏感凭证 (需自行创建，已忽略)
+├── docker-compose.yml       # 挂载配置及服务编排
+├── scripts/                 # 核心脚本
+│   ├── qingyan_daily.py            # 邮件提取
+│   ├── wechat_qingyan_publish.py   # 发布主脚本
+│   └── ...
+├── auth/                    # 持久化登录态凭证
+└── qingyan_output/          # 缓存数据
+```

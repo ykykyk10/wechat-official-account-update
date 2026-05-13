@@ -1,36 +1,75 @@
 # wechat_publish
 
-#### Description
-微信个人公众号发布脚本
+An automated tool for publishing "Qingyan Daily" emails to a WeChat Official Account. It extracts newsletters from a QQ mailbox via IMAP and publishes them to the WeChat MP draft box using Playwright automation within a Dockerized environment.
 
-#### Software Architecture
-Software architecture description
+## 🚀 Features
 
-#### Installation
+- **Automated Extraction**: Fetches the latest "Qingyan Daily" newsletters from QQ mailbox automatically.
+- **Isolated Execution**: Dockerized Playwright environment ensures runtime consistency and host cleanliness.
+- **Session Persistence**: Saves login states (Cookies & LocalStorage) to minimize QR code scanning.
+- **Robust Design**: Includes session health checks, QR code capture, and diagnostic screenshots.
+- **Historical Backfill**: Supports batch syncing of historical emails.
+- **Security**: Sensitive credentials are decoupled into a `config.json` file.
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+## 🛠️ Software Architecture
 
-#### Instructions
+**Workflow:**
+`QQ Mailbox (IMAP)` $\rightarrow$ `qingyan_daily.py` $\rightarrow$ `config.json` (Config Read) $\rightarrow$ `wechat_qingyan_publish.py` $\rightarrow$ `WeChat MP Draft Box`
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+## 📦 Quick Start
 
-#### Contribution
+### 1. Prerequisites
+- [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/).
 
-1.  Fork the repository
-2.  Create Feat_xxx branch
-3.  Commit your code
-4.  Create Pull Request
+### 2. Configuration
+Create a `config.json` in the project root (ignored by git):
 
+```json
+{
+  "EMAIL_ACCOUNT": "your_email@qq.com",
+  "EMAIL_PASSWORD": "your_password",
+  "QINGYAN_FOLDER": "folder_id"
+}
+```
 
-#### Gitee Feature
+### 3. Deployment & Execution
 
-1.  You can use Readme\_XXX.md to support different languages, such as Readme\_en.md, Readme\_zh.md
-2.  Gitee blog [blog.gitee.com](https://blog.gitee.com)
-3.  Explore open source project [https://gitee.com/explore](https://gitee.com/explore)
-4.  The most valuable open source project [GVP](https://gitee.com/gvp)
-5.  The manual of Gitee [https://gitee.com/help](https://gitee.com/help)
-6.  The most popular members  [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+#### Build Image
+```bash
+cd ~/claude_workspace/wechat_publish
+docker compose build
+```
+
+#### QR Code Login
+Run the command to generate/capture the login QR code (`auth/qrcode.png`):
+```bash
+docker compose run --rm wechat-publisher python3 /app/scripts/wechat_auth_capture.py
+```
+
+#### Publish
+```bash
+docker compose run --rm wechat-publisher python3 /app/scripts/wechat_qingyan_publish.py
+```
+
+## ⌨️ Common Commands
+
+| Function | Command |
+| :--- | :--- |
+| **Publish Daily** | `docker compose run --rm wechat-publisher python3 /app/scripts/wechat_qingyan_publish.py` |
+| **Check Session** | `docker compose run --rm wechat-publisher python3 /app/scripts/wechat_login.py` |
+| **Re-authenticate** | `docker compose run --rm wechat-publisher python3 /app/scripts/wechat_auth_capture.py` |
+| **Batch Backfill** | `docker compose run --rm wechat-publisher python3 /app/scripts/batch_qingyan_drafts.py` |
+
+## 📂 Directory Structure
+
+```text
+wechat_publish/
+├── config.json              # Sensitive credentials (create manually)
+├── docker-compose.yml       # Docker compose setup
+├── scripts/                 # Core scripts
+│   ├── qingyan_daily.py            # Email extraction
+│   ├── wechat_qingyan_publish.py   # Publication logic
+│   └── ...
+├── auth/                    # Session/Auth storage
+└── qingyan_output/          # Cache storage
+```
