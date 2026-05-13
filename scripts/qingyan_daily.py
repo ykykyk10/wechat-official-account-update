@@ -16,12 +16,27 @@ from email.header import decode_header
 from datetime import datetime
 
 # ============ 配置 ============
-EMAIL_ACCOUNT = "839766330@qq.com"
-EMAIL_PASSWORD = "hzqxzaehbedmbddd"
-IMAP_SERVER = "imap.qq.com"
-IMAP_PORT = 993
-QINGYAN_FOLDER = "&UXZO1mWHTvZZOQ-/&ZnqMMW4FigA-"  # 其他文件夹/智谱清言
-OUTPUT_DIR = os.path.expanduser("~/claude_workspace/wechat_publish/qingyan_output")
+import json
+import os
+
+def load_config():
+    """加载配置文件"""
+    # 尝试从脚本所在目录的父目录加载 config.json
+    config_path = os.path.join(os.path.dirname(__file__), '..', 'config.json')
+    try:
+        with open(config_path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except Exception as e:
+        print(f"Error loading config.json: {e}", file=sys.stderr)
+        sys.exit(1)
+
+CONFIG = load_config()
+EMAIL_ACCOUNT = CONFIG.get("EMAIL_ACCOUNT")
+EMAIL_PASSWORD = CONFIG.get("EMAIL_PASSWORD")
+IMAP_SERVER = CONFIG.get("IMAP_SERVER")
+IMAP_PORT = int(CONFIG.get("IMAP_PORT", 993))
+QINGYAN_FOLDER = CONFIG.get("QINGYAN_FOLDER")
+OUTPUT_DIR = CONFIG.get("OUTPUT_DIR")
 # ==============================
 
 
