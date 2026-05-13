@@ -16,6 +16,7 @@ services:
       - ./scripts:/app/scripts
       - ./auth:/app/auth
       - ./qingyan_output:/app/qingyan_output
+      - ./config.json:/app/config.json
     env_file:
       - ./.env
     entrypoint: /entrypoint.sh
