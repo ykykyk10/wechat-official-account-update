@@ -16,10 +16,12 @@ async def stealth(page):
     s = Stealth()
     await s.apply_stealth_async(page)
 from qingyan_daily import extract_latest_qingyan
+from cover_generator import generate_ai_cover, generate_fallback_cover, cleanup_cover
 
 # Configuration
 BASE_DIR = "/app" if os.path.isdir("/app/scripts") else os.path.expanduser("~/claude_workspace/wechat_publish")
 AUTH_DATA_PATH = os.path.join(BASE_DIR, "auth", "mp_weixin_auth.json")
+AUTH_DIR = os.path.join(BASE_DIR, "auth")
 # 必须与 wechat_auth_capture.py 保持绝对一致
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 
@@ -146,6 +148,7 @@ async def publish_process(args):
                     await page.evaluate("([k, v]) => localStorage.setItem(k, v)", [item["name"], item["value"]])
             logger.debug(f"Injected {sum(len(o.get('localStorage',[])) for o in origins)} localStorage items")
 
+        cover_path = None
         try:
             # 2. 登录/导航到首页获取 token
             logger.info("[Step 2/5] Authenticating and obtaining token...")
@@ -192,7 +195,17 @@ async def publish_process(args):
             await page.locator(".ProseMirror").first.click()
             await page.wait_for_timeout(500)
             await three_tier_fill(page, ".ProseMirror", email_data["content_text"])
-            
+
+            # [Step 3.5/5] Generating and uploading cover...
+            logger.info("[Step 3.5/5] Generating and uploading cover...")
+            cover_path = generate_ai_cover(email_data["subject"], AUTH_DIR)
+            if not cover_path:
+                logger.warning("AI cover generation failed, using fallback...")
+                cover_path = generate_fallback_cover(email_data["subject"], AUTH_DIR)
+            await page.set_input_files('input[type="file"]', cover_path)
+            await page.wait_for_timeout(3000)
+            logger.info(f"Cover image uploaded: {cover_path}")
+
             # 4. 保存（通过 JS 点击，绕过视口限制）
             logger.info("[Step 4/5] Saving to draft...")
             await page.evaluate('''() => {
@@ -224,6 +237,7 @@ async def publish_process(args):
                 raise Exception("Verification failed after 3 attempts: Article not found in list.")
                 
         finally:
+            cleanup_cover(cover_path)
             await browser.close()
 
 if __name__ == "__main__":
