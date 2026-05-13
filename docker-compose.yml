@@ -1,0 +1,19 @@
+version: '3.8'
+
+services:
+  wechat-publisher:
+    build:
+      context: ./docker
+      dockerfile: Dockerfile
+    container_name: wechat-publisher
+    network_mode: host
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 4G
+    volumes:
+      - ./scripts:/app/scripts
+      - ./auth:/app/auth
+      - ./qingyan_output:/app/qingyan_output
+    entrypoint: /entrypoint.sh
