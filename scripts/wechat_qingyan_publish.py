@@ -125,13 +125,38 @@ def clean_body(content_text: str) -> str:
 
 
 def _parse_vocabulary_line(line: str) -> tuple | None:
-    """Parse vocabulary entry: Word (n.) - 释义"""
-    m = re.match(r'^(.+?)\s*[-–—]\s*(.+)$', line.strip())
+    """Parse vocabulary entry. Supports three formats:
+    Format 1: Word (n.) - 释义           → dash separator
+    Format 2: Word [adj.] 释义            → no separator, brackets for POS
+    Format 3 (fallback): Word 释义        → split on first CJK char
+    """
+    stripped = line.strip()
+
+    # Format 1: Word (n.) - 释义
+    m = re.match(r'^(.+?)\s*[-–—]\s*(.+)$', stripped)
     if m:
         word = m.group(1).strip()
         defn = m.group(2).strip()
         if re.search(r'\w', word) and re.search(r'[\u4e00-\u9fff]', defn):
             return (word, defn)
+
+    # Format 2: Word [adj.] 释义 (no dash, first CJK char is the split point)
+    # e.g. "Ubiquitous [adj.] 无处不在的，普遍的"
+    m2 = re.match(r'^([\w\s\[\]\(\)\.,;:/]+?)\s{2,}([\u4e00-\u9fff].+)$', stripped)
+    if m2:
+        word = m2.group(1).strip()
+        defn = m2.group(2).strip()
+        if re.search(r'\w', word) and re.search(r'[\u4e00-\u9fff]', defn):
+            return (word, defn)
+
+    # Format 3 (fallback): split on first CJK character
+    m3 = re.match(r'^([\w\s\[\]\(\)\.,;:/]+?)([\u4e00-\u9fff][\u4e00-\u9fff\s，,、；;。．·]+)$', stripped)
+    if m3:
+        word = m3.group(1).strip()
+        defn = m3.group(2).strip()
+        if re.search(r'\w', word):
+            return (word, defn)
+
     return None
 
 
@@ -149,25 +174,11 @@ def build_wechat_html(content_text: str) -> str:
         nonlocal vocab_rows, in_table
         if not vocab_rows:
             return
-        html_parts.append(
-            '<table style="width: 100%; border-collapse: collapse; margin: 20px 0; font-size: 14px; border: 1px solid #ddd;">'
-            '<thead>'
-            '<tr>'
-            '<th style="padding: 10px; text-align: left; border: 1px solid #ddd; background-color: #1a6bff; color: #ffffff;">词汇</th>'
-            '<th style="padding: 10px; text-align: left; border: 1px solid #ddd; background-color: #1a6bff; color: #ffffff;">释义</th>'
-            '</tr>'
-            '</thead>'
-            '<tbody>'
-        )
-        for i, (word, defn) in enumerate(vocab_rows):
-            bg = "#f8f9fa" if i % 2 == 0 else "white"
+        html_parts.append('<p><strong>📝 词汇 | 释义</strong></p>')
+        for word, defn in vocab_rows:
             html_parts.append(
-                f'<tr style="background-color: {bg};">'
-                f'<td style="padding: 8px 10px; border: 1px solid #ddd; font-weight: bold; color: #1a6bff;">{html_mod.escape(word)}</td>'
-                f'<td style="padding: 8px 10px; border: 1px solid #ddd; color: #333;">{html_mod.escape(defn)}</td>'
-                '</tr>'
+                f'<p><strong>{html_mod.escape(word)}</strong> — {html_mod.escape(defn)}</p>'
             )
-        html_parts.append('</tbody></table>')
         vocab_rows = []
         in_table = False
 
@@ -236,6 +247,11 @@ async def paste_html_to_editor(page, content_text):
     # 生成格式化 HTML
     formatted_html = build_wechat_html(content_text)
 
+    logger.info("=" * 60)
+    logger.info("[DIAGNOSTIC] Generated HTML for paste (first 3000 chars):")
+    logger.info(formatted_html[:3000])
+    logger.info("=" * 60)
+
     # 通过剪贴板粘贴 HTML
     await page.evaluate('''(html) => {
         const el = document.querySelector(".ProseMirror");
@@ -253,6 +269,15 @@ async def paste_html_to_editor(page, content_text):
     }''', formatted_html)
 
     await page.wait_for_timeout(1000)
+
+    pm_html = await page.evaluate('''() => {
+        const el = document.querySelector(".ProseMirror");
+        return el ? el.innerHTML.substring(0, 5000) : "NULL";
+    }''')
+    logger.info("-" * 40)
+    logger.info("[DIAGNOSTIC] ProseMirror innerHTML after paste (first 5000 chars):")
+    logger.info(pm_html)
+    logger.info("-" * 40)
 
 
 async def take_diagnostic_screenshot(page, label):
