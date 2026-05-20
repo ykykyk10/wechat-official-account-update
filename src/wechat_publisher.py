@@ -228,10 +228,22 @@ async def _publish_with_playwright(
             # Fill HTML body
             await _paste_html_to_editor(page, content_text)
 
-            # ── Step 5: Upload cover ────────────────────────────────
+            # ── Step 5: Upload cover image to body → set as cover ────
             logger.info("[Step 5/6] Uploading cover image...")
             if cover_path:
-                await _upload_cover_to_wechat(page, cover_path)
+                # Step 5a: Upload cover image to article body
+                uploaded = await _upload_image_to_body(page, cover_path)
+                if uploaded:
+                    logger.info("Cover image uploaded to body, trying to set as cover...")
+                    body_cover_ok = await _set_cover_from_body(page)
+                    if body_cover_ok:
+                        logger.info("Cover successfully set from body image!")
+                    else:
+                        logger.info("从正文选择 failed, fallback to direct cover upload")
+                        await _upload_cover_to_wechat(page, cover_path)
+                else:
+                    logger.warning("Failed to upload image to body, trying direct cover upload")
+                    await _upload_cover_to_wechat(page, cover_path)
             else:
                 logger.warning("No cover to upload, skipping")
 
@@ -403,6 +415,91 @@ async def _paste_html_to_editor(page, content_text: str) -> None:
     logger.info("[DIAGNOSTIC] ProseMirror after paste (first 5000 chars):\n%s", pm_html)
 
 
+async def _upload_image_to_body(page, image_path: str) -> bool:
+    """Upload an image into the editor body via toolbar '图片' → '本地上传'.
+
+    This is used to insert the cover image into the article body so it can
+    later be selected via '从正文选择' as the article cover.
+    """
+    logger.info("Uploading image to editor body: %s", image_path)
+
+    # Step 1: Click '图片' button in the editor toolbar
+    try:
+        clicked = await page.evaluate(
+            """() => {
+                const allEls = document.querySelectorAll('button, a, span, div');
+                for (const el of allEls) {
+                    if (el.textContent && el.textContent.trim() === '图片' && el.offsetParent !== null) {
+                        el.click();
+                        return true;
+                    }
+                }
+                return false;
+            }"""
+        )
+        if not clicked:
+            logger.warning("Could not find '图片' button in toolbar")
+            return False
+        logger.info("Clicked toolbar '图片'")
+    except Exception as e:
+        logger.warning("Failed to click '图片' button: %s", e)
+        return False
+
+    await page.wait_for_timeout(1000)
+
+    # Step 2: Click '本地上传' in the submenu
+    try:
+        clicked = await page.evaluate(
+            """() => {
+                const allEls = document.querySelectorAll('button, a, li, span, div');
+                for (const el of allEls) {
+                    if (el.textContent && el.textContent.trim() === '本地上传' && el.offsetParent !== null) {
+                        el.click();
+                        return true;
+                    }
+                }
+                return false;
+            }"""
+        )
+        if not clicked:
+            logger.warning("Could not find '本地上传' option")
+            return False
+        logger.info("Clicked '本地上传'")
+    except Exception as e:
+        logger.warning("Failed to click '本地上传': %s", e)
+        return False
+
+    await page.wait_for_timeout(1000)
+
+    # Step 3: Set file input
+    try:
+        await page.wait_for_selector('input[type="file"]', timeout=10000)
+        await page.locator('input[type="file"]').first.set_input_files(image_path)
+        logger.info("Image file set: %s", image_path)
+    except Exception as e:
+        logger.warning("Failed to set file input: %s", e)
+        return False
+
+    # Step 4: Wait for image to upload and render in the editor
+    await page.wait_for_timeout(5000)
+
+    # Step 5: Click confirm if an upload dialog appears
+    try:
+        for text in ["确定", "保存", "完成", "上传"]:
+            btn = page.locator(f"button:has-text('{text}')").first
+            if await btn.count() > 0 and await btn.is_visible():
+                await btn.click(timeout=3000)
+                await page.wait_for_timeout(1000)
+                logger.info("Clicked confirm after image upload: %s", text)
+                break
+    except Exception:
+        pass
+
+    await page.wait_for_timeout(3000)
+    logger.info("Image upload to body completed")
+    return True
+
+
 async def _upload_cover_to_wechat(page, cover_path: str) -> bool:
     """Upload cover image to the WeChat editor with multi-strategy + diagnostics.
 
@@ -479,6 +576,7 @@ async def _upload_via_click_button(page, cover_path: str) -> bool:
             await btn.click(timeout=5000)
             await page.wait_for_timeout(1000)
             break
+    logger.info("Cover upload strategy: click_button succeeded")
     return True
 
 
@@ -494,6 +592,7 @@ async def _upload_via_file_input(page, cover_path: str) -> bool:
                 if await btn.count() > 0:
                     await btn.click(timeout=5000)
                     await page.wait_for_timeout(1000)
+                    logger.info("Cover upload strategy: file_input succeeded")
                     return True
     except Exception:
         pass
@@ -518,10 +617,240 @@ async def _upload_via_js(page, cover_path: str) -> bool:
                     await page.wait_for_timeout(2000)
                     logger.info("Confirm button clicked via JS strategy: %s", text)
                     break
+            logger.info("Cover upload strategy: js_injection succeeded")
             return True
     except Exception as e:
         logger.debug("JS upload strategy failed: %s", e)
     return False
+
+
+async def _set_cover_from_body(page) -> bool:
+    """Set article cover by selecting body image via '从正文选择'.
+
+    Flow:
+      1. Click the cover settings button (right panel) → opens dropdown
+      2. Click '从正文选择' (Select from body) option → opens image picker dialog
+      3. Select the first body image in the dialog
+      4. Click 下一步 → dialog closes, cover is set automatically
+      5. Verify cover preview appears in the right panel
+    """
+    logger.info("Setting cover from body images...")
+
+    # Step 1: Click cover settings button in the right panel
+    cover_settings = page.locator(".setting-group__cover_primary").first
+    if await cover_settings.count() == 0:
+        logger.warning("Cover settings panel not found")
+        return False
+
+    try:
+        await cover_settings.click(force=True, timeout=5000)
+    except Exception as e:
+        logger.warning("Cover settings button click failed: %s", e)
+        return False
+    await page.wait_for_timeout(3000)
+    logger.info("Cover settings dropdown opened")
+
+    # Step 2: Click '从正文选择' option via JS (bypass dropdown visibility)
+    try:
+        clicked = await page.evaluate(
+            """() => {
+                const el = document.querySelector('.js_selectCoverFromContent');
+                if (el) {
+                    el.click();
+                    return true;
+                }
+                return false;
+            }"""
+        )
+        if not clicked:
+            logger.warning("Could not find '从正文选择' option")
+            return False
+        logger.info("Clicked '从正文选择' via JS evaluate")
+    except Exception as e:
+        logger.warning("Failed to click '从正文选择': %s", e)
+        return False
+
+    # Step 3: Wait for WeUI image picker dialog, then select the first image
+    await page.wait_for_timeout(3000)
+    logger.info("Image picker dialog opened, selecting body image...")
+
+    # Step 3a: Find and click the image selection item
+    image_selected = False
+    try:
+        selected = await page.evaluate(
+            """() => {
+                // Find the VISIBLE WeUI dialog (filter out hidden account-switch dialogs)
+                const allDialogs = document.querySelectorAll('.weui-desktop-dialog');
+                let dlg = null;
+                for (const d of allDialogs) {
+                    if (d.offsetParent !== null) { dlg = d; break; }
+                }
+                if (!dlg) return false;
+                const dialogBody = dlg.querySelector('.weui-desktop-dialog__bd');
+                if (!dialogBody) return false;
+
+                // Strategy 1: click any visible clickable item with background-image style
+                const clickable = dialogBody.querySelectorAll('li, [class*="item"], [class*="media"]');
+                for (const el of clickable) {
+                    if (el.offsetParent !== null) {
+                        const hasImg = el.querySelector('[style*="background-image"], img');
+                        if (hasImg) {
+                            el.click();
+                            return true;
+                        }
+                    }
+                }
+
+                // Strategy 2: click any visible element with background-image
+                const items = dialogBody.querySelectorAll('[style*="background-image"]');
+                for (const item of items) {
+                    if (item.offsetParent !== null) {
+                        // Click the closest clickable ancestor
+                        let target = item;
+                        while (target && target !== dialogBody) {
+                            if (target.tagName === 'LI' || target.tagName === 'DIV' || target.tagName === 'SPAN') {
+                                target.click();
+                                return true;
+                            }
+                            target = target.parentElement;
+                        }
+                    }
+                }
+                return false;
+            }"""
+        )
+        if selected:
+            logger.info("Selected dialog image item successfully")
+            image_selected = True
+    except Exception as e:
+        logger.warning("Image item selection failed: %s", e)
+
+    if not image_selected:
+        logger.warning("Could not select any body image in dialog")
+        return False
+
+    # Step 3b: Wait for 下一步 button to become enabled
+    logger.info("等待'下一步'按钮变为可用...")
+    try:
+        await page.wait_for_function(
+            """() => {
+                const btn = document.querySelector('.weui-desktop-btn_primary');
+                if (!btn) return false;
+                // Verify this is the 下一步 button, not the login/logout button
+                const parent = btn.closest('.weui-desktop-dialog__ft');
+                return parent && !btn.disabled && parent.offsetParent !== null;
+            }""",
+            timeout=5000,
+        )
+        logger.info("下一步按钮已变为可用")
+    except Exception:
+        logger.warning("下一步按钮未在5秒内变为可用，尝试继续")
+
+    await page.wait_for_timeout(500)
+
+    # Step 4: Click 下一步 button in the dialog footer
+    logger.info("点击'下一步'按钮...")
+    next_clicked = False
+
+    # Strategy 1: Use JS to find and click the 下一步 button within the dialog footer
+    try:
+        clicked = await page.evaluate(
+            """() => {
+                // Find the dialog footer that contains 下一步 button
+                const footers = document.querySelectorAll('.weui-desktop-dialog__ft');
+                for (const ft of footers) {
+                    if (ft.offsetParent === null) continue;
+                    const btn = ft.querySelector('.weui-desktop-btn_primary');
+                    if (btn && btn.textContent && btn.textContent.trim() === '下一步') {
+                        btn.click();
+                        return true;
+                    }
+                }
+                return false;
+            }"""
+        )
+        if clicked:
+            logger.info("Clicked 下一步 via JS on .weui-desktop-dialog__ft .weui-desktop-btn_primary")
+            next_clicked = True
+    except Exception as e:
+        logger.warning("JS click on 下一步 failed: %s", e)
+
+    # Strategy 2: Playwright locator scoped to dialog footer
+    if not next_clicked:
+        try:
+            # Get the visible dialog footer
+            dialog_ft = page.locator('.weui-desktop-dialog__ft').first
+            if await dialog_ft.count() > 0:
+                next_btn = dialog_ft.locator("button:has-text('下一步')").first
+                if await next_btn.count() > 0:
+                    await next_btn.click(timeout=3000)
+                    next_clicked = True
+                    logger.info("Clicked 下一步 via Playwright scoped locator")
+        except Exception as e:
+            logger.warning("Playwright scoped click failed: %s", e)
+
+    # Strategy 3: Text locator
+    if not next_clicked:
+        try:
+            next_btn = page.locator("text=下一步").first
+            if await next_btn.count() > 0:
+                await next_btn.click(timeout=3000)
+                next_clicked = True
+                logger.info("Clicked 下一步 via text locator")
+        except Exception:
+            pass
+
+    if not next_clicked:
+        logger.warning("Could not click 下一步 button")
+        return False
+
+    # Step 5: Wait for dialog to close and cover to be set
+    logger.info("等待弹窗关闭和封面设置完成...")
+    await page.wait_for_timeout(3000)
+
+    # Wait for the image selection dialog to close
+    try:
+        await page.wait_for_function(
+            """() => {
+                const dlg = document.querySelector('.weui-desktop-dialog');
+                return !dlg || dlg.offsetParent === null;
+            }""",
+            timeout=5000,
+        )
+        logger.info("Image picker dialog closed")
+    except Exception:
+        logger.debug("Image picker dialog may still be open")
+
+    # Step 6: Verify cover is set by checking if the cover settings area changed
+    # After setting cover from body, the right panel should show the cover preview
+    cover_set = False
+    try:
+        # Check if the cover area now shows an image (not the '+添加封面' placeholder)
+        has_cover = await page.evaluate(
+            """() => {
+                const coverArea = document.querySelector('.setting-group__cover_primary');
+                if (!coverArea) return false;
+                // Check for cover preview elements
+                const hasPreview = coverArea.querySelector('img') !== null;
+                const hasCoverBg = coverArea.querySelector('[style*=\"background-image\"]') !== null;
+                const hasCoverClass = coverArea.querySelector('.cover_drop_inner_wrp') !== null;
+                return hasPreview || hasCoverBg || hasCoverClass;
+            }"""
+        )
+        if has_cover:
+            cover_set = True
+            logger.info("Cover preview detected in right panel - cover set successfully!")
+        else:
+            logger.warning("Cover preview not detected in right panel")
+    except Exception as e:
+        logger.warning("Cover verification failed: %s", e)
+
+    # If cover wasn't set via the dialog, the safety net direct upload will run
+    # Wait a bit more for any async cover processing
+    await page.wait_for_timeout(2000)
+
+    logger.info("Cover selection from body completed (cover_set=%s)", cover_set)
+    return cover_set
 
 
 async def _verify_cover_set(page) -> bool:
