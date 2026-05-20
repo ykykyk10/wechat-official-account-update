@@ -501,16 +501,26 @@ async def _upload_via_file_input(page, cover_path: str) -> bool:
 
 
 async def _upload_via_js(page, cover_path: str) -> bool:
-    """Strategy 3: JS injection to find and use file input."""
+    """Strategy 3: JS injection to find and use file input + confirm dialog."""
     try:
-        count = await page.evaluate("document.querySelectorAll('input[type=\"file\"]').length")
+        count = await page.evaluate(
+            "document.querySelectorAll('input[type=\"file\"]').length"
+        )
         logger.info("File inputs found via JS: %d", count)
         if count > 0:
             await page.locator('input[type="file"]').first.set_input_files(cover_path)
-            await page.wait_for_timeout(2000)
+            await page.wait_for_timeout(3000)
+            # Click confirm button in the upload dialog
+            for text in ["确定", "保存", "上传", "完成"]:
+                btn = page.locator(f'button:has-text("{text}")').first
+                if await btn.count() > 0 and await btn.is_visible():
+                    await btn.click(timeout=5000)
+                    await page.wait_for_timeout(2000)
+                    logger.info("Confirm button clicked via JS strategy: %s", text)
+                    break
             return True
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug("JS upload strategy failed: %s", e)
     return False
 
 
@@ -523,18 +533,35 @@ async def _verify_cover_set(page) -> bool:
             ".preview_cover img",
             ".cover_info",
             ".cover_show_img",
+            ".cover_edit_area img",
+            ".js_cover_preview img",
         ]:
-            if await page.locator(sel).first.count() > 0:
-                src = await page.locator(sel).first.get_attribute("src")
+            loc = page.locator(sel).first
+            if await loc.count() > 0:
+                visible = await loc.is_visible()
+                if visible:
+                    logger.info("Cover verified via visible element: %s", sel)
+                    return True
+                src = await loc.get_attribute("src")
                 if src:
                     logger.info("Cover verified via %s: src=%.80s...", sel, src)
                     return True
 
         has_cover = await page.evaluate(
             """() => {
-                const imgs = document.querySelectorAll('img[src*="cover"]');
-                return imgs.length > 0
-                    || document.querySelector('.js_cover_preview_area') !== null;
+                const coverArea = document.querySelector('.js_cover_preview_area');
+                if (coverArea) {
+                    const bg = window.getComputedStyle(coverArea).backgroundImage;
+                    if (bg && bg !== 'none') return true;
+                }
+                const imgs = document.querySelectorAll(
+                    'img[src*="cover"], img[src*="mmbiz"], img[src*="image"]'
+                );
+                if (imgs.length > 0) return true;
+                const delBtns = document.querySelectorAll(
+                    '.js_cover_del_btn, .js_cover_edit_btn, .js_cover_delete_btn'
+                );
+                return delBtns.length > 0;
             }"""
         )
         return bool(has_cover)
