@@ -36,7 +36,7 @@ Create a `config.json` in the project root (ignored by git):
 
 #### Build Image
 ```bash
-cd ~/claude_workspace/wechat_publish
+cd ~/.hermes/workspace-dev/wechat_publish
 docker compose build
 ```
 

@@ -36,7 +36,7 @@
 
 #### 构建镜像
 ```bash
-cd ~/claude_workspace/wechat_publish
+cd ~/.hermes/workspace-dev/wechat_publish
 docker compose build
 ```
 

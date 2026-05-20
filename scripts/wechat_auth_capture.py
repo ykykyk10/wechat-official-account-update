@@ -6,11 +6,13 @@
 import asyncio
 import os
 import logging
-import json
 from playwright.async_api import async_playwright
 
 # Configuration
-BASE_DIR = os.path.expanduser("~/claude_workspace/wechat_publish")
+if os.path.isdir("/app/scripts"):
+    BASE_DIR = "/app"
+else:
+    BASE_DIR = os.path.expanduser("~/.hermes/workspace-dev/wechat_publish")
 AUTH_DATA_DIR = os.path.join(BASE_DIR, "auth")
 AUTH_DATA_PATH = os.path.join(AUTH_DATA_DIR, "mp_weixin_auth.json")
 QRCODE_PATH = os.path.join(AUTH_DATA_DIR, "qrcode.png")
@@ -44,7 +46,7 @@ async def capture_auth():
                 qr_element = page.locator(selector).first
                 logger.info(f"使用选择器 {selector} 成功定位二维码")
                 break
-            except:
+            except Exception:
                 continue
         
         if not qr_element:
