@@ -34,7 +34,7 @@ wechat_publish/
 ## 常用命令
 
 ```bash
-cd ~/claude_workspace/wechat_publish
+cd ~/.hermes/workspace/wechat_publish
 
 # 运行发布（Docker 内）
 docker compose run --rm wechat-publisher python3 /app/scripts/wechat_qingyan_publish.py --headful
@@ -51,6 +51,6 @@ docker compose build
 
 ## 路径约定
 
-- **宿主机**：`~/claude_workspace/wechat_publish/` 为项目根
+- **宿主机**：`~/.hermes/workspace/wechat_publish/` 为项目根
 - **Docker 容器内**：`/app/scripts`、`/app/auth`、`/app/qingyan_output`
-- **脚本 `BASE_DIR` 检测**：`/app`（Docker 内）/ `~/claude_workspace/wechat_publish`（宿主机）
+- **脚本 `BASE_DIR` 检测**：`/app`（Docker 内）/ `~/.hermes/workspace/wechat_publish`（宿主机）
