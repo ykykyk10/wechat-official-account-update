@@ -40,6 +40,10 @@ ZHIPU_API_URL = "https://open.bigmodel.cn/api/paas/v4/images/generations"
 MAX_RETRIES = 3
 RETRY_DELAY = 3  # seconds
 
+# Gemini API config
+GEMINI_MODEL = "gemini-3.1-flash-lite"
+GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+
 # Cover metadata cache
 CACHE_INDEX_PATH = os.path.join(COVERS_DIR, "_cache_index.json")
 
@@ -294,18 +298,106 @@ def _generate_ai_cover(
     return None
 
 
+def _generate_gemini_prompt(title: str, content_text: str = "") -> str | None:
+    """Generate a detailed cover prompt using Gemini API.
+
+    Calls Google Gemini (gemini-3.1-flash-lite) to produce a rich,
+    context-aware Chinese prompt for the image generator.
+
+    Args:
+        title: Article title.
+        content_text: Full article text for context (optional).
+
+    Returns:
+        A detailed Chinese prompt string, or None on failure.
+    """
+    api_key = os.environ.get("GEMINI_API_KEY") or get("GEMINI_API_KEY")
+    if not api_key:
+        logger.info("GEMINI_API_KEY not set, skipping Gemini prompt")
+        return None
+
+    instruction = (
+        "你是一个专业的封面设计师。根据以下文章标题，生成一段精美的AI绘图prompt"
+        "（中文，100-200字），用于生成微信公众号封面图。\n\n"
+        "要求：900x500比例，不使用文字排版，用抽象视觉元素表达主题，"
+        "色彩搭配和谐，构图干净有层次感，传递文章核心氛围。\n\n"
+        f"文章标题：{title}\n"
+    )
+    if content_text:
+        instruction += f"\n文章内容摘要（参考主题）：{content_text[:500]}\n"
+    instruction += (
+        "\n请直接输出prompt本身，不要包含解释、不要加引号、不要加'prompt:'前缀。"
+        "prompt应当包含：整体风格描述、主色调、构图方式、视觉主体、氛围渲染。"
+    )
+
+    try:
+        resp = requests.post(
+            f"{GEMINI_API_BASE}/{GEMINI_MODEL}:generateContent",
+            headers={
+                "Content-Type": "application/json",
+                "X-Goog-Api-Key": api_key,
+            },
+            json={
+                "contents": [{"parts": [{"text": instruction}]}],
+                "generationConfig": {
+                    "temperature": 0.7,
+                    "maxOutputTokens": 300,
+                }
+            },
+            timeout=15,
+        )
+        if not resp.ok:
+            logger.warning(
+                "Gemini API error: %d %s", resp.status_code, resp.text[:200]
+            )
+            return None
+
+        data = resp.json()
+        prompt = (
+            data.get("candidates", [{}])[0]
+            .get("content", {})
+            .get("parts", [{}])[0]
+            .get("text", "")
+        ).strip()
+
+        if prompt:
+            logger.info(
+                "Gemini prompt generated (%d chars): %.80s...",
+                len(prompt), prompt,
+            )
+            return prompt
+        logger.warning("Gemini returned empty prompt")
+        return None
+
+    except requests.RequestException as e:
+        logger.warning("Gemini API request failed: %s", e)
+        return None
+    except Exception as e:
+        logger.error("Gemini prompt generation error: %s", e)
+        return None
+
+
 def _build_prompt(title: str, content_text: str, theme: str) -> str:
-    """Build a theme-aware prompt for CogView-3-Flash.
+    """Build a cover image prompt for CogView-3-Flash.
+
+    Priority:
+      1. Gemini-generated prompt (if GEMINI_API_KEY is set)
+      2. Theme-aware template-based prompt (fallback)
 
     Incorporates:
       - Thematic style from detected theme
       - Title as the core subject
       - Key vocabulary from article (for visual motifs)
     """
+    # Try Gemini first for richer, context-aware prompts
+    gemini_prompt = _generate_gemini_prompt(title, content_text)
+    if gemini_prompt:
+        logger.info("Using Gemini-generated prompt for cover")
+        return gemini_prompt
+
     cfg = _theme_config(theme)
     style_desc = cfg["prompt"]
 
-    # Extract English keywords for visual motifs (if present)
     words = re.findall(r"\b[A-Z][a-z]{3,}\b", content_text[:800])
     unique_words = list(dict.fromkeys(w.lower() for w in words))[:5]
 

@@ -56,7 +56,7 @@ async def publish(headful: bool = False, cover_only: bool = False) -> bool:
     _log_config_diagnostics()
 
     # ── Step 1: Extract content ─────────────────────────────────────
-    logger.info("[Step 1/6] Extracting content...")
+    logger.info("[Step 1/7] Extracting content...")
     email_data = extract_latest_qingyan()
     if not email_data["success"]:
         logger.warning("Email extraction failed: %s", email_data.get("error"))
@@ -72,7 +72,7 @@ async def publish(headful: bool = False, cover_only: bool = False) -> bool:
     logger.info("Title: %s", subject)
 
     # ── Step 2: Generate cover ──────────────────────────────────────
-    logger.info("[Step 2/6] Generating cover image...")
+    logger.info("[Step 2/7] Generating cover image...")
     cleanup_old_covers()
     # Pass full content text for theme/keyword detection
     cover_path = generate_cover(subject, content_text=content_text)
@@ -188,7 +188,7 @@ async def _publish_with_playwright(
 
         try:
             # ── Step 3: Authenticate & obtain token ─────────────────
-            logger.info("[Step 3/6] Authenticating...")
+            logger.info("[Step 3/7] Authenticating...")
             await page.goto(
                 "https://mp.weixin.qq.com/", wait_until="networkidle"
             )
@@ -201,7 +201,7 @@ async def _publish_with_playwright(
             logger.info("Token extracted: %s...", token[:6])
 
             # ── Step 4: Navigate to editor ─────────────────────────
-            logger.info("[Step 4/6] Navigating to editor...")
+            logger.info("[Step 4/7] Navigating to editor...")
             editor_url = (
                 "https://mp.weixin.qq.com/cgi-bin/appmsg"
                 "?t=media/appmsg_edit_v2&action=edit&isNew=1"
@@ -233,7 +233,7 @@ async def _publish_with_playwright(
             # Flow:
             #   1. Upload cover image into editor body (正文) via toolbar 图片 → 本地上传
             #   2. Click cover settings → "从正文选择" → pick image → set as cover
-            logger.info("[Step 5/6] Setting cover image via body upload...")
+            logger.info("[Step 5/7] Setting cover image via body upload...")
             if cover_path:
                 # Step 5a: Upload image to editor body
                 body_ok = await _upload_image_to_body(page, cover_path)
@@ -250,8 +250,8 @@ async def _publish_with_playwright(
             else:
                 logger.warning("No cover to upload, skipping")
 
-            # ── Step 6: Save draft ──────────────────────────────────
-            logger.info("[Step 6/6] Saving to draft...")
+# ── Step 6: Save draft ──────────────────────────────────
+            logger.info("[Step 6/7] Saving to draft...")
             await page.evaluate(
                 """() => {
                     const btns = document.querySelectorAll("button");
@@ -921,6 +921,8 @@ async def _set_cover_from_body(page) -> bool:
 
     logger.info("Cover selection from body completed (cover_set=%s)", cover_set)
     return cover_set
+
+
 
 
 async def _verify_cover_set(page) -> bool:

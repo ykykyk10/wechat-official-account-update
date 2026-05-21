@@ -77,6 +77,8 @@ _cfg_output = load_config().get("OUTPUT_DIR")
 if _cfg_output and os.path.isdir(_cfg_output):
     OUTPUT_DIR = _cfg_output
 
+# ── Author name for original article declaration ────────────────────
+
 
 # ── Directory assurance ─────────────────────────────────────────────
 def ensure_dirs() -> None:
