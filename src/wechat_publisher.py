@@ -94,6 +94,12 @@ async def publish(headful: bool = False, cover_only: bool = False) -> bool:
             cover_path=cover_path,
             headful=headful,
         )
+
+        # ── Cleanup: remove generated cover files after publish ────
+        if cover_path:
+            cleanup_old_covers(max_age_days=0)
+            logger.info("Cleaned up cover files after publish")
+
         return success
     except Exception as e:
         logger.error("Publish workflow failed: %s", e)
