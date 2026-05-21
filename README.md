@@ -1,75 +1,109 @@
-# wechat_publish
+# 微信公众号自动发布工具
 
-清言日报微信公众号自动发布工具。项目通过 IMAP 自动提取 QQ 邮箱中的「清言日报」，并利用 Docker 容器化环境下的 Playwright 进行自动化草稿发布。
+清言日报微信公众号自动发布工具 — 从 QQ 邮箱提取「清言日报」邮件，生成封面图，经由 Playwright 自动化保存草稿至微信公众号。
 
-## 🚀 功能特性
+## 功能
 
-- **自动化提取**：自动监测 QQ 邮箱指定文件夹并提取最新日报内容。
-- **隔离运行**：基于 Docker 的 Playwright 环境，保证运行环境稳定且不污染宿主机。
-- **Session 持久化**：支持登录凭证持久化（Cookies & LocalStorage），显著减少扫码频率。
-- **鲁棒性设计**：内置状态监测、二维码捕获及异常诊断截图。
-- **历史回填**：支持批量同步历史邮件至公众号草稿箱。
-- **智能配置**：敏感凭证已分离至 `config.json`，提升安全性。
+- 📧 **邮件提取** — QQ 邮箱 IMAP 自动提取最新清言日报邮件
+- 🎨 **封面生成** — AI 封面图（智谱 CogView-3-Flash），Gemini 增强 prompt 更贴合文章内容
+- 🖥️ **Playwright 自动化** — 登录、填写标题/正文、上传封面、保存草稿
+- 🐳 **Docker 部署** — 容器化运行，Xvfb 虚拟显示器
 
-## 🛠️ 软件架构
+## 快速开始
 
-**工作流：**
-`QQ 邮箱 (IMAP)` $\rightarrow$ `qingyan_daily.py` $\rightarrow$ `config.json` (配置读取) $\rightarrow$ `wechat_qingyan_publish.py` $\rightarrow$ `微信公众号草稿箱`
+### 配置
 
-## 📦 快速开始
+```bash
+# 1. 创建配置文件
+cp config.example.json config.json
+# 编辑 config.json 填入邮箱凭据
 
-### 1. 前置条件
-- 安装 [Docker](https://docs.docker.com/get-docker/) 和 [Docker Compose](https://docs.docker.com/compose/install/)。
-
-### 2. 配置
-将敏感配置从脚本分离至项目根目录下的 `config.json`（该文件已在 `.gitignore` 中忽略，请参考示例创建）：
-
-```json
-{
-  "EMAIL_ACCOUNT": "your_email@qq.com",
-  "EMAIL_PASSWORD": "your_password",
-  "QINGYAN_FOLDER": "folder_id"
-}
+# 2. 配置环境变量
+cp .env.example .env
+# 编辑 .env 填入 API Key
 ```
 
-### 3. 部署与运行
+**环境变量:**
 
-#### 构建镜像
+| 变量 | 说明 | 必需 |
+|------|------|------|
+| `ZHIPU_API_KEY` | 智谱AI API Key（封面图生成） | ✅ |
+| `GEMINI_API_KEY` | Google Gemini API Key（封面 prompt 增强） | ❌ 无则走模板回退 |
+
+### Docker 运行
+
 ```bash
-cd ~/claude_workspace/wechat_publish
+# 构建镜像
 docker compose build
-```
 
-#### 登录扫码
-执行以下命令捕获微信公众号登录二维码（`auth/qrcode.png`）：
-```bash
+# 扫码登录（首次）
 docker compose run --rm wechat-publisher python3 /app/scripts/wechat_auth_capture.py
+
+# 发布文章
+docker compose run --rm wechat-publisher python3 /app/scripts/publish.py
+
+# 仅生成封面（无需浏览器）
+docker compose run --rm wechat-publisher python3 /app/scripts/publish.py --cover-only
 ```
 
-#### 执行发布
+### 宿主机直接运行
+
 ```bash
-docker compose run --rm wechat-publisher python3 /app/scripts/wechat_qingyan_publish.py
+# 需安装 Playwright 浏览器
+python3 scripts/publish.py --headful
+
+# 封面测试
+python3 scripts/publish.py --cover-only
 ```
 
-## ⌨️ 常用命令
+## 项目结构
 
-| 功能 | 命令 |
-| :--- | :--- |
-| **发布日报** | `docker compose run --rm wechat-publisher python3 /app/scripts/wechat_qingyan_publish.py` |
-| **检查登录态** | `docker compose run --rm wechat-publisher python3 /app/scripts/wechat_login.py` |
-| **重新登录** | `docker compose run --rm wechat-publisher python3 /app/scripts/wechat_auth_capture.py` |
-| **批量回填** | `docker compose run --rm wechat-publisher python3 /app/scripts/batch_qingyan_drafts.py` |
-
-## 📂 目录结构
-
-```text
+```
 wechat_publish/
-├── config.json              # 敏感凭证 (需自行创建，已忽略)
-├── docker-compose.yml       # 挂载配置及服务编排
-├── scripts/                 # 核心脚本
-│   ├── qingyan_daily.py            # 邮件提取
-│   ├── wechat_qingyan_publish.py   # 发布主脚本
-│   └── ...
-├── auth/                    # 持久化登录态凭证
-└── qingyan_output/          # 缓存数据
+├── src/                    # 核心源码包
+│   ├── config.py           # 配置加载
+│   ├── content_processor.py # 标题/正文清洗 + HTML 构建
+│   ├── cover_generator.py  # 封面生成（CogView + Gemini prompt）
+│   ├── email_extractor.py  # QQ 邮箱 IMAP 邮件提取
+│   └── wechat_publisher.py # Playwright 发布主流程
+├── scripts/                # 入口脚本
+│   ├── publish.py          # 统一发布入口
+│   ├── wechat_auth_capture.py  # 扫码登录捕获
+│   └── wechat_login.py     # Session 健康检查
+├── auth/                   # 登录态 / 数据（已 gitignore）
+├── docker/                 # Docker 构建上下文
+├── docker-compose.yml
+├── config.json
+└── .env
 ```
+
+## 数据流
+
+```
+QQ邮箱 (IMAP) → 邮件提取 → 标题/正文清洗
+                              │
+                              ▼
+文章标题 + 正文 → Gemini (gemini-3.1-flash-lite) → 精美封面 prompt
+                              │
+                              ▼
+                              ├─ 智谱 CogView-3-Flash → 封面图 JPG
+                              └─ 渐变 fallback（AI 不可用时）
+                              │
+                              ▼
+Playwright: 登录 → 标题 → 正文 → 封面上传 → 保存草稿
+```
+
+## 封面生成策略
+
+1. **Gemini 增强 prompt**（优先）— `gemini-3.1-flash-lite` 根据标题生成 100-200 字详细中文 prompt
+2. **模板 prompt** — 主题检测 + 关键词提取（Gemini 不可用时回退）
+3. **渐变 fallback** — 主题匹配色彩渐变 + 品牌文字覆盖
+4. **缓存** — 同标题封面 7 天内不重复生成
+
+## 技术栈
+
+- Python 3.12 + Playwright (async)
+- Pillow (图片处理)
+- 智谱 CogView-3-Flash (AI 图片生成)
+- Google Gemini 3.1 Flash Lite (prompt 增强)
+- Docker + Xvfb (容器化运行)
