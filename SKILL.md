@@ -44,9 +44,10 @@ wechat_publish/
 │   ├── email_extractor.py  # QQ邮箱IMAP提取
 │   └── wechat_publisher.py # Playwright 发布主流程
 ├── scripts/                # 入口脚本
-│   ├── publish.py          # 统一发布入口（推荐使用）
+│   ├── publish.py              # 统一发布入口（推荐使用）
+│   ├── publish_wrapper.sh      # 任务驱动发布包装脚本（cron / no_agent 模式）
 │   ├── wechat_auth_capture.py  # 扫码登录捕获
-│   └── wechat_login.py     # Session 健康检查
+│   └── wechat_login.py         # Session 健康检查
 ├── auth/                   # 登录态 / 数据（.gitignore）
 │   ├── mp_weixin_auth.json      # cookies + localStorage
 │   ├── covers/                  # 封面图缓存
@@ -86,6 +87,15 @@ docker compose run --rm wechat-publisher python3 /app/scripts/wechat_login.py
 
 # 扫码登录（首次或过期）
 docker compose run --rm wechat-publisher python3 /app/scripts/wechat_auth_capture.py
+
+# 任务驱动发布（watchdog 模式：成功静默，失败告警）
+bash scripts/publish_wrapper.sh
+
+# 仅测试封面（wrapper 模式）
+bash scripts/publish_wrapper.sh --cover-only
+
+# 作为 cron job（no_agent=True）调度
+# cronjob action=create script=scripts/publish_wrapper.sh schedule="0 8 * * *" no_agent=True
 ```
 
 ## 封面生成详解

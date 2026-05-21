@@ -44,6 +44,9 @@ docker compose run --rm wechat-publisher python3 /app/scripts/publish.py
 
 # 仅生成封面（无需浏览器）
 docker compose run --rm wechat-publisher python3 /app/scripts/publish.py --cover-only
+
+# 任务驱动发布（watchdog 模式：成功静默，失败告警）
+bash scripts/publish_wrapper.sh  
 ```
 
 ### 宿主机直接运行
@@ -68,6 +71,7 @@ wechat_publish/
 │   └── wechat_publisher.py # Playwright 发布主流程
 ├── scripts/                # 入口脚本
 │   ├── publish.py          # 统一发布入口
+│   ├── publish_wrapper.sh  # 任务驱动发布包装脚本（cron 模式）
 │   ├── wechat_auth_capture.py  # 扫码登录捕获
 │   └── wechat_login.py     # Session 健康检查
 ├── auth/                   # 登录态 / 数据（已 gitignore）
