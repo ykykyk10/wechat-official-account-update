@@ -140,3 +140,20 @@ cython_debug/
 # Personal auth data (cookies, sessions, credentials)
 auth/
 config.json
+
+# Development & debug artifacts
+docs/plans/
+scripts/check_vue.py
+scripts/debug_dialog.py
+scripts/diag_original.py
+scripts/dom_scrape.py
+scripts/dump_dialog.py
+scripts/find_checkbox.py
+scripts/find_orig_dialog.py
+scripts/intercept_api.py
+scripts/test_author_fill.py
+scripts/vue_data.py
+src/patch_publisher.py
+
+# Runtime cache
+qingyan_output/
