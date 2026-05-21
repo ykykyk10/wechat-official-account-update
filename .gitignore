@@ -144,6 +144,8 @@ config.json
 # Development & debug artifacts
 docs/plans/
 tests/
+REVIEW_REPORT.md
+RE_REVIEW_RESULT.json
 scripts/check_vue.py
 scripts/debug_dialog.py
 scripts/diag_original.py
