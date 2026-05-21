@@ -228,22 +228,25 @@ async def _publish_with_playwright(
             # Fill HTML body
             await _paste_html_to_editor(page, content_text)
 
-            # ── Step 5: Upload cover image to body → set as cover ────
-            logger.info("[Step 5/6] Uploading cover image...")
+            # ── Step 5: Upload cover image via body → cover-from-body flow ──
+            #
+            # Flow:
+            #   1. Upload cover image into editor body (正文) via toolbar 图片 → 本地上传
+            #   2. Click cover settings → "从正文选择" → pick image → set as cover
+            logger.info("[Step 5/6] Setting cover image via body upload...")
             if cover_path:
-                # Step 5a: Upload cover image to article body
-                uploaded = await _upload_image_to_body(page, cover_path)
-                if uploaded:
-                    logger.info("Cover image uploaded to body, trying to set as cover...")
-                    body_cover_ok = await _set_cover_from_body(page)
-                    if body_cover_ok:
-                        logger.info("Cover successfully set from body image!")
+                # Step 5a: Upload image to editor body
+                body_ok = await _upload_image_to_body(page, cover_path)
+                if body_ok:
+                    logger.info("Image uploaded to body, now setting cover from body...")
+                    # Step 5b: Set cover from body images
+                    cover_ok = await _set_cover_from_body(page)
+                    if cover_ok:
+                        logger.info("Cover set successfully via body upload + cover-from-body!")
                     else:
-                        logger.info("从正文选择 failed, fallback to direct cover upload")
-                        await _upload_cover_to_wechat(page, cover_path)
+                        logger.warning("Cover-from-body selection failed, article will save without cover")
                 else:
-                    logger.warning("Failed to upload image to body, trying direct cover upload")
-                    await _upload_cover_to_wechat(page, cover_path)
+                    logger.warning("Body image upload failed, skipping cover")
             else:
                 logger.warning("No cover to upload, skipping")
 
@@ -804,49 +807,127 @@ async def _set_cover_from_body(page) -> bool:
         logger.warning("Could not click 下一步 button")
         return False
 
-    # Step 5: Wait for dialog to close and cover to be set
-    logger.info("等待弹窗关闭和封面设置完成...")
-    await page.wait_for_timeout(3000)
+    # ── Step 5: Handle dialog transition after clicking 下一步 ─────
+    # After clicking 下一步 on the image picker, a crop dialog (编辑封面)
+    # may appear with "确认"/"取消" buttons. Must click "确认" to commit.
+    await _take_diagnostic_screenshot(page, "cover_after_next")
+    await page.wait_for_timeout(2000)
 
-    # Wait for the image selection dialog to close
-    try:
-        await page.wait_for_function(
-            """() => {
-                const dlg = document.querySelector('.weui-desktop-dialog');
-                return !dlg || dlg.offsetParent === null;
-            }""",
-            timeout=5000,
-        )
-        logger.info("Image picker dialog closed")
-    except Exception:
-        logger.debug("Image picker dialog may still be open")
+    logger.info("检查弹窗状态，处理裁剪弹窗...")
+    crop_handled = False
+    for dw in range(12):  # poll up to 12s
+        await page.wait_for_timeout(1000)
+        try:
+            dialog_state = await page.evaluate(
+                """() => {
+                    const dialogs = document.querySelectorAll('.weui-desktop-dialog');
+                    for (const d of dialogs) {
+                        if (d.offsetParent === null) continue;
+                        const text = d.textContent || '';
+                        const hasConfirm = text.includes('确认');
+                        const hasCancel = text.includes('取消');
+                        const hasNext = text.includes('下一步');
+                        if (hasConfirm && hasCancel && !hasNext) {
+                            return 'crop';
+                        }
+                        if (hasNext && hasCancel) {
+                            return 'picker';
+                        }
+                    }
+                    return 'none';
+                }"""
+            )
+            logger.info("Dialog state at %ds: %s", dw + 1, dialog_state)
 
-    # Step 6: Verify cover is set by checking if the cover settings area changed
-    # After setting cover from body, the right panel should show the cover preview
+            if dialog_state == 'crop':
+                logger.info("编辑封面 dialog detected")
+                await _take_diagnostic_screenshot(page, "cover_crop_dialog_open")
+                # Wait for dialog to fully render (image loads, buttons appear)
+                await page.wait_for_timeout(2000)
+
+                # Click confirm button within the dialog footer only
+                dialog_ft = page.locator('.weui-desktop-dialog__ft').first
+                for pw_attempt in range(3):
+                    for confirm_text in ["确认", "确定", "完成"]:
+                        try:
+                            btn = page.locator(f"button:has-text('{confirm_text}')").first
+                            # Verify the button is inside a visible dialog footer
+                            in_dialog = await page.evaluate(
+                                f"""() => {{
+                                    const btns = document.querySelectorAll('button');
+                                    for (const b of btns) {{
+                                        if (b.textContent && b.textContent.trim() === '{confirm_text}') {{
+                                            const footer = b.closest('.weui-desktop-dialog__ft');
+                                            if (footer && footer.offsetParent !== null) return true;
+                                        }}
+                                    }}
+                                    return false;
+                                }}"""
+                            )
+                            if in_dialog and await btn.count() > 0 and await btn.is_visible():
+                                await btn.click(timeout=3000)
+                                crop_handled = True
+                                logger.info("Clicked %s in dialog footer", confirm_text)
+                                break
+                        except Exception:
+                            pass
+                    if crop_handled:
+                        break
+                    await page.wait_for_timeout(1000)
+
+                if not crop_handled:
+                    # If only 上一步 is available, the dialog might be loading
+                    # Try clicking 上一步 then re-do the selection
+                    logger.warning("No confirm button found in crop dialog, checking state...")
+                    await _take_diagnostic_screenshot(page, "cover_crop_no_confirm")
+
+                if crop_handled:
+                    await page.wait_for_timeout(2000)
+                    break
+
+            elif dialog_state == 'none':
+                logger.info("No dialog visible, cover may already be committed")
+                break
+
+            elif dialog_state == 'picker':
+                logger.info("Still on picker dialog, waiting for transition...")
+        except Exception as e:
+            logger.warning("Dialog poll error: %s", e)
+
+    if not crop_handled:
+        logger.warning("Crop dialog was not detected or handled; cover may not be committed")
+
+    await _take_diagnostic_screenshot(page, "cover_after_crop_check")
+
+    # ── Step 6: Verify cover is set ────────────────────────────────
+    logger.info("验证封面是否已设置...")
     cover_set = False
-    try:
-        # Check if the cover area now shows an image (not the '+添加封面' placeholder)
-        has_cover = await page.evaluate(
-            """() => {
-                const coverArea = document.querySelector('.setting-group__cover_primary');
-                if (!coverArea) return false;
-                // Check for cover preview elements
-                const hasPreview = coverArea.querySelector('img') !== null;
-                const hasCoverBg = coverArea.querySelector('[style*=\"background-image\"]') !== null;
-                const hasCoverClass = coverArea.querySelector('.cover_drop_inner_wrp') !== null;
-                return hasPreview || hasCoverBg || hasCoverClass;
-            }"""
-        )
-        if has_cover:
-            cover_set = True
-            logger.info("Cover preview detected in right panel - cover set successfully!")
-        else:
-            logger.warning("Cover preview not detected in right panel")
-    except Exception as e:
-        logger.warning("Cover verification failed: %s", e)
+    for verify_poll in range(8):
+        await page.wait_for_timeout(1500)
+        try:
+            has_cover = await page.evaluate(
+                """() => {
+                    const coverArea = document.querySelector('.setting-group__cover_primary');
+                    if (!coverArea) return false;
+                    const hasPreview = coverArea.querySelector('img') !== null;
+                    const hasCoverBg = coverArea.querySelector('[style*="background-image"]') !== null;
+                    const hasCoverClass = coverArea.querySelector('.cover_drop_inner_wrp') !== null;
+                    return hasPreview || hasCoverBg || hasCoverClass;
+                }"""
+            )
+            if has_cover:
+                cover_set = True
+                logger.info("Cover preview detected in right panel - cover set successfully!")
+                await _take_diagnostic_screenshot(page, "cover_set_success")
+                break
+            logger.info("Polling cover verification... %d/8", verify_poll + 1)
+        except Exception as e:
+            logger.warning("Cover verification poll error: %s", e)
 
-    # If cover wasn't set via the dialog, the safety net direct upload will run
-    # Wait a bit more for any async cover processing
+    if not cover_set:
+        logger.warning("Cover not detected after verification")
+        await _take_diagnostic_screenshot(page, "cover_not_set")
+
     await page.wait_for_timeout(2000)
 
     logger.info("Cover selection from body completed (cover_set=%s)", cover_set)
