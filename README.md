@@ -33,7 +33,7 @@ cp .env.example .env
 ### Docker 运行
 
 ```bash
-# 构建镜像
+cd /home/yangkun/.hermes/workspace-dev/wechat_publish
 docker compose build
 
 # 扫码登录（首次）
