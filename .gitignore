@@ -143,6 +143,7 @@ config.json
 
 # Development & debug artifacts
 docs/plans/
+tests/
 scripts/check_vue.py
 scripts/debug_dialog.py
 scripts/diag_original.py
