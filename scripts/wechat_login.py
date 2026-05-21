@@ -66,7 +66,7 @@ async def audit_session(x11_platform: bool = True):
 
             # Prepare diagnostic timestamp and directory
             ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-            diag_dir = os.path.join(AUTH_DATA_PATH, "..")
+            diag_dir = os.path.dirname(AUTH_DATA_PATH)
 
             # 1. Check for Blocked indicators — three sub-types
             # 1a. Captcha interception
