@@ -14,7 +14,6 @@ Safety: --confirm flag is REQUIRED to actually delete. Default is dry-run.
 import argparse
 import asyncio
 import json
-import logging
 import os
 import sys
 from datetime import datetime
@@ -358,7 +357,6 @@ async def cleanup_drafts(
 
             # Filter: after date
             if after_date:
-                cutoff = datetime.strptime(after_date, "%Y-%m-%d")
                 filtered = []
                 for d in all_drafts:
                     # Try to parse the update time
@@ -439,10 +437,9 @@ async def main() -> None:
     )
 
     # Print summary
-    action = "would delete" if dry_run else "deleted"
     print()
     print("=" * 50)
-    print(f"📊 Cleanup Summary")
+    print("\U0001f4ca Cleanup Summary")
     print(f"   Total drafts found: {summary['total']}")
     print(f"   Marked for deletion: {summary['to_delete']}")
     if not dry_run:
