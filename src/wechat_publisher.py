@@ -850,27 +850,15 @@ async def _set_cover_from_body(page) -> bool:
                 for pw_attempt in range(3):
                     for confirm_text in ["确认", "确定", "完成"]:
                         try:
-                            btn = page.locator(f"button:has-text('{confirm_text}')").first
-                            # Verify the button is inside a visible dialog footer
-                            in_dialog = await page.evaluate(
-                                f"""() => {{
-                                    const btns = document.querySelectorAll('button');
-                                    for (const b of btns) {{
-                                        if (b.textContent && b.textContent.trim() === '{confirm_text}') {{
-                                            const footer = b.closest('.weui-desktop-dialog__ft');
-                                            if (footer && footer.offsetParent !== null) return true;
-                                        }}
-                                    }}
-                                    return false;
-                                }}"""
-                            )
-                            if in_dialog and await btn.count() > 0 and await btn.is_visible():
+                            # Use scoped locator — only search within dialog footer
+                            btn = dialog_ft.locator(f"button:has-text('{confirm_text}')")
+                            if await btn.count() > 0 and await btn.is_visible():
                                 await btn.click(timeout=3000)
                                 crop_handled = True
                                 logger.info("Clicked %s in dialog footer", confirm_text)
                                 break
-                        except Exception:
-                            pass
+                        except Exception as e:
+                            logger.debug("Confirm button click failed: %s", e)
                     if crop_handled:
                         break
                     await page.wait_for_timeout(1000)
