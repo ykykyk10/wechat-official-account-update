@@ -12,6 +12,7 @@ Core flow:
 """
 
 import asyncio
+import glob
 import json
 import os
 from datetime import datetime
@@ -94,19 +95,33 @@ async def publish(headful: bool = False, cover_only: bool = False) -> bool:
             cover_path=cover_path,
             headful=headful,
         )
-
-        # ── Cleanup: remove generated cover files after publish ────
-        if cover_path:
-            cleanup_old_covers(max_age_days=0)
-            logger.info("Cleaned up cover files after publish")
-
         return success
     except Exception as e:
         logger.error("Publish workflow failed: %s", e)
         return False
+    finally:
+        # ── Cleanup: remove generated files after publish ────
+        if cover_path:
+            cleanup_old_covers(max_age_days=0)
+            logger.info("Cleaned up cover files after publish")
+        _cleanup_diagnostic_covers()
 
 
 # ── Playwright automation ──────────────────────────────────────────
+
+
+def _cleanup_diagnostic_covers() -> None:
+    """Remove diagnostic_cover*.png screenshots from auth dir after publish."""
+    pattern = os.path.join(AUTH_DIR, "diagnostic_cover*.png")
+    files = sorted(glob.glob(pattern))
+    for f in files:
+        try:
+            os.remove(f)
+            logger.debug("Removed diagnostic screenshot: %s", f)
+        except OSError as e:
+            logger.warning("Failed to remove %s: %s", f, e)
+    if files:
+        logger.info("Cleaned up %d diagnostic cover screenshot(s)", len(files))
 
 
 def _log_config_diagnostics() -> None:
