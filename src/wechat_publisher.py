@@ -846,14 +846,15 @@ async def _set_cover_from_body(page) -> bool:
                 await page.wait_for_timeout(2000)
 
                 # Click confirm button within the dialog footer only
-                dialog_ft = page.locator('.weui-desktop-dialog__ft').first
+                # Find the crop dialog by its title, then scope to its footer
+                visible_dlg = page.locator('.weui-desktop-dialog').filter(has_text='编辑封面')
+                dialog_ft = visible_dlg.locator('.weui-desktop-dialog__ft')
                 for pw_attempt in range(3):
                     for confirm_text in ["确认", "确定", "完成"]:
                         try:
-                            # Use scoped locator — only search within dialog footer
                             btn = dialog_ft.locator(f"button:has-text('{confirm_text}')")
-                            if await btn.count() > 0 and await btn.is_visible():
-                                await btn.click(timeout=3000)
+                            if await btn.count() > 0:
+                                await btn.first.click(timeout=3000)
                                 crop_handled = True
                                 logger.info("Clicked %s in dialog footer", confirm_text)
                                 break
