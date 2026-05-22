@@ -15,6 +15,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import sys
 from datetime import datetime
 
@@ -86,50 +87,95 @@ async def _extract_token(page) -> str | None:
     return token
 
 
-async def _get_draft_list(page, token: str) -> list[dict]:
-    """Fetch draft list from the API and parse draft items.
+def _parse_update_time(t: str) -> datetime | None:
+    """Parse WeChat draft update_time string into a datetime.
 
-    Returns list of dicts with: title, url, update_time, appmsgid, delete_selector
+    Handles formats:
+      - "2026-05-21 23:45" (full datetime)
+      - "2026-05-21" (date only)
+      - "23:45" (time only — assumed today)
+    Returns None if parsing fails.
+    """
+    if not t or not t.strip():
+        return None
+    t = t.strip()
+    now = datetime.now()
+    # Full datetime "2026-05-21 23:45"
+    if re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}", t):
+        try:
+            return datetime.strptime(t[:16], "%Y-%m-%d %H:%M")
+        except ValueError:
+            pass
+    # Date only "2026-05-21"
+    if re.match(r"^\d{4}-\d{2}-\d{2}", t):
+        try:
+            return datetime.strptime(t[:10], "%Y-%m-%d")
+        except ValueError:
+            pass
+    # Time only "HH:MM" (today)
+    if re.match(r"^\d{2}:\d{2}", t):
+        try:
+            return datetime.strptime(f"{now.strftime('%Y-%m-%d')} {t[:5]}", "%Y-%m-%d %H:%M")
+        except ValueError:
+            pass
+    return None
+
+
+async def _get_draft_list(page, token: str, begin: int = 0) -> list[dict]:
+    """Fetch draft list page from the API and parse draft items.
+
+    Returns list of dicts with: title, update_time, has_delete
     """
     list_url = (
         "https://mp.weixin.qq.com/cgi-bin/appmsg"
-        f"?begin=0&count=50&type=77&action=list_card&token={token}&lang=zh_CN"
+        f"?begin={begin}&count=50&type=77&action=list_card&token={token}&lang=zh_CN"
     )
     await page.goto(list_url, wait_until="networkidle")
     await page.wait_for_timeout(3000)
 
     drafts = await page.evaluate(
         """() => {
-            const items = document.querySelectorAll('.appmsg_item, .weui-desktop-list-card__item, [class*="appmsg_"]');
             const results = [];
-            for (const item of items) {
-                if (!item.offsetParent) continue;
-                const titleEl = item.querySelector('.appmsg_title a, .weui-desktop-list-card__title a, [class*="title"] a, a');
-                const title = titleEl ? titleEl.textContent.trim() : '';
+            // Find title links — each represents a draft
+            const titleLinks = document.querySelectorAll('a.weui-desktop-publish__cover__title');
+            for (const a of titleLinks) {
+                if (!a.offsetParent) continue;
+                const title = a.textContent.trim();
                 if (!title) continue;
 
-                // Find update time
-                const timeEl = item.querySelector('.appmsg_date, .weui-desktop-list-card__time, [class*="time"], [class*="date"]');
+                // Walk up to find the parent card
+                const card = a.closest('.weui-desktop-card, .publish_card_container');
+                if (!card) continue;
+
+                // Update time
+                const timeEl = card.querySelector('[class*="time"], [class*="date"]');
                 const updateTime = timeEl ? timeEl.textContent.trim() : '';
 
-                // Find delete button
-                const delBtns = item.querySelectorAll('a, button, span, i');
-                let deleteBtn = null;
-                for (const btn of delBtns) {
-                    if (btn.textContent && btn.textContent.trim().includes('删除') && btn.offsetParent !== null) {
-                        deleteBtn = true;
-                        break;
-                    }
-                }
+                // Check for delete popover in the action area
+                const hasDelete = !!card.querySelector('.weui-desktop-popover__wrp');
 
                 results.push({
                     title: title,
                     update_time: updateTime,
-                    has_delete: !!deleteBtn,
+                    has_delete: hasDelete,
                 });
             }
+            // Fallback: if no results with new approach, use old broad method
             if (results.length === 0) {
-                // Fallback: parse table rows
+                const items = document.querySelectorAll('.appmsg_item, .weui-desktop-list-card__item, [class*="appmsg_"]');
+                for (const item of items) {
+                    if (!item.offsetParent || item.id === 'js_main') continue;
+                    const titleEl = item.querySelector('.appmsg_title a, .weui-desktop-list-card__title a, [class*="title"] a, a');
+                    const title = titleEl ? titleEl.textContent.trim() : '';
+                    if (!title) continue;
+                    const timeEl = item.querySelector('.appmsg_date, .weui-desktop-list-card__time, [class*="time"], [class*="date"]');
+                    const updateTime = timeEl ? timeEl.textContent.trim() : '';
+                    const card = item.closest('.weui-desktop-card, .publish_card_container');
+                    const hasDelete = card ? !!card.querySelector('.weui-desktop-popover__wrp') : false;
+                    results.push({title, update_time: updateTime, has_delete: hasDelete});
+                }
+            }
+            if (results.length === 0) {
                 const rows = document.querySelectorAll('table tr, [class*="row"], [class*="item"]');
                 for (const row of rows) {
                     if (!row.offsetParent) continue;
@@ -148,6 +194,85 @@ async def _get_draft_list(page, token: str) -> list[dict]:
     return drafts or []
 
 
+async def _handle_delete_confirm(page, title: str) -> bool:
+    """Handle popover confirm button after clicking the delete icon.
+
+    The WeChat MP delete flow uses a popover:
+      - Trigger: a.weui-desktop-icon-btn (trash icon)
+      - Popover: .weui-desktop-popover_pos-up-center
+      - Confirm: button.weui-desktop-btn_primary with trimmed text "删除"
+    """
+    await page.wait_for_timeout(100)
+
+    # Strategy 1: page.evaluate — click the visible confirm button immediately
+    # (using trim() because button text contains trailing newline)
+    clicked = await page.evaluate(
+        """() => {
+            // Find the visible delete confirm button (in the popover that just opened)
+            const btns = document.querySelectorAll('button.weui-desktop-btn_primary');
+            for (const btn of btns) {
+                if (btn.offsetParent === null) continue;
+                const cs = window.getComputedStyle(btn);
+                if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+                if ((btn.textContent || '').trim() === '删除') {
+                    btn.click();
+                    return true;
+                }
+            }
+            // Broader: any visible button with trimmed text "删除"
+            const allBtns = document.querySelectorAll('button, a');
+            for (const btn of allBtns) {
+                if (btn.offsetParent === null) continue;
+                const cs = window.getComputedStyle(btn);
+                if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+                if ((btn.textContent || '').trim() === '删除') {
+                    btn.click();
+                    return true;
+                }
+            }
+            return false;
+        }"""
+    )
+    if clicked:
+        logger.info("Popover confirm clicked")
+        return True
+
+    # Strategy 2: Playwright native — use contains text (not exact match)
+    # to handle whitespace/newline issues
+    try:
+        loc = page.locator("button.weui-desktop-btn_primary").filter(has_text="删除")
+        first = loc.first
+        if await first.is_visible():
+            await first.click()
+            logger.info("Popover confirm via strategy 2")
+            return True
+    except Exception as exc:
+        logger.debug("Strategy 2 failed: %s", exc)
+
+    # Strategy 3: Wait a bit more and try again
+    await page.wait_for_timeout(2000)
+    clicked = await page.evaluate(
+        """() => {
+            const btns = document.querySelectorAll('button');
+            for (const btn of btns) {
+                if (btn.offsetParent === null) continue;
+                if ((btn.textContent || '').trim() === '删除') {
+                    btn.click();
+                    return true;
+                }
+            }
+            return false;
+        }"""
+    )
+    if clicked:
+        logger.info("Popover confirm via strategy 3 (retry)")
+        return True
+
+    await _take_diagnostic_screenshot(page, "popover_not_found")
+    logger.warning("All popover confirm strategies failed for: %s", title[:40])
+    return False
+
+
 async def _delete_single_draft(page, index: int, total: int, title: str) -> bool:
     """Delete a single draft by clicking its delete button and confirming.
 
@@ -155,55 +280,66 @@ async def _delete_single_draft(page, index: int, total: int, title: str) -> bool
     """
     logger.info("Deleting draft %d/%d: %s", index, total, title[:40])
 
-    # Step 1: Find and click the delete button for this draft
+    # Set up native dialog handler (for JS confirm() dialogs)
+    dialog_accepted = False
+
+    async def _on_dialog(dialog):
+        nonlocal dialog_accepted
+        logger.info("Native dialog detected: %s — %s", dialog.type, dialog.message)
+        await dialog.accept()
+        dialog_accepted = True
+
+    page.on("dialog", _on_dialog)
+
+    # Step 1: Find the draft card by title (+ index for duplicates), then click the trash icon
     clicked = await page.evaluate(
-        """() => {
-            const items = document.querySelectorAll('.appmsg_item, .weui-desktop-list-card__item, [class*="appmsg_"]');
-            for (const item of items) {
-                if (!item.offsetParent) continue;
-                const titleEl = item.querySelector('.appmsg_title a, .weui-desktop-list-card__title a, [class*="title"] a, a');
-                if (!titleEl) continue;
-                const btns = item.querySelectorAll('a, button, span, i');
-                for (const btn of btns) {
-                    if (btn.textContent && btn.textContent.trim().includes('删除') && btn.offsetParent !== null) {
-                        btn.click();
-                        return true;
-                    }
+        """([targetTitle, targetIndex]) => {
+            // Find the title link matching our draft
+            const titleLinks = document.querySelectorAll('a.weui-desktop-publish__cover__title');
+            let matchCount = 0;
+            for (const a of titleLinks) {
+                if (!a.offsetParent) continue;
+                if (a.textContent.trim() !== targetTitle) continue;
+                // Match by occurrence index (handles duplicate titles)
+                if (matchCount !== targetIndex) {
+                    matchCount++;
+                    continue;
                 }
+                // Walk up to the card, find the delete popover wrapper
+                const card = a.closest('.weui-desktop-card, .publish_card_container');
+                if (!card) return false;
+                const popoverWrp = card.querySelector('.weui-desktop-popover__wrp');
+                if (!popoverWrp) return false;
+                const trashIcon = popoverWrp.querySelector('a.weui-desktop-icon-btn, [class*="icon-btn"]');
+                if (trashIcon) {
+                    trashIcon.click();
+                    return true;
+                }
+                return false;
             }
             return false;
-        }"""
+        }""",
+        [title, index - 1],  # index is 1-based, convert to 0-based
     )
     if not clicked:
         logger.warning("Could not find delete button for draft: %s", title[:40])
+        page.remove_listener("dialog", _on_dialog)
         return False
 
-    await page.wait_for_timeout(2000)
+    logger.info("Trash icon clicked for: %s", title[:40])
 
-    # Step 2: Handle confirmation dialog
-    dialog_handled = await page.evaluate(
-        """() => {
-            // Find the visible dialog with delete/confirm buttons
-            const dialogs = document.querySelectorAll('.weui-desktop-dialog, [class*="dialog"], [role="dialog"]');
-            for (const dlg of dialogs) {
-                if (dlg.offsetParent === null) continue;
-                const text = dlg.textContent || '';
-                if (!text.includes('删除') && !text.includes('确定')) continue;
-                // Find confirm button
-                const btns = dlg.querySelectorAll('button, a, span');
-                for (const btn of btns) {
-                    const t = (btn.textContent || '').trim();
-                    if ((t === '删除' || t === '确定') && btn.offsetParent !== null) {
-                        btn.click();
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }"""
-    )
-    if not dialog_handled:
-        logger.warning("Could not find confirmation dialog or button for: %s", title[:40])
+    # Check if native dialog was auto-accepted
+    if dialog_accepted:
+        logger.info("Delete confirmed via native JS dialog handler")
+        page.remove_listener("dialog", _on_dialog)
+        await page.wait_for_timeout(2000)
+        logger.info("Successfully deleted draft: %s", title[:40])
+        return True
+
+    # Step 2: Handle DOM confirmation dialog
+    confirmed = await _handle_delete_confirm(page, title)
+    page.remove_listener("dialog", _on_dialog)
+    if not confirmed:
         return False
 
     await page.wait_for_timeout(2000)
@@ -274,9 +410,9 @@ async def cleanup_drafts(
     async with async_playwright() as p:
         # Browser launch
         launch_args = ["--disk-cache-size=0", "--disable-application-cache"]
-        if not headful:
+        if headful:
             launch_args.append("--ozone-platform=x11")
-        browser = await p.chromium.launch(headless=False, args=launch_args)
+        browser = await p.chromium.launch(headless=not headful, args=launch_args)
 
         # Load auth state
         cookies = []
@@ -326,7 +462,8 @@ async def cleanup_drafts(
             max_pages = 20  # safety limit
 
             while page_num < max_pages:
-                drafts = await _get_draft_list(page, token)
+                begin = page_num * 50
+                drafts = await _get_draft_list(page, token, begin=begin)
                 if not drafts:
                     logger.info("No drafts found on page %d", page_num + 1)
                     break
@@ -341,43 +478,46 @@ async def cleanup_drafts(
                 if new_token:
                     token = new_token
 
-            logger.info("Total drafts found: %d", len(all_drafts))
+            logger.info("Total raw drafts found: %d", len(all_drafts))
             summary["total"] = len(all_drafts)
+
+            # Filter out drafts that have no visible delete button
+            all_drafts = [d for d in all_drafts if d.get("has_delete", True)]
+            filtered_count = summary["total"] - len(all_drafts)
+            if filtered_count:
+                logger.info("Removed %d drafts without delete buttons", filtered_count)
 
             if not all_drafts:
                 return summary
 
             # Filter: keep N newest
             if keep > 0 and keep < len(all_drafts):
-                # Reverse: newest first (assuming list order is reversed chronological)
-                all_drafts.reverse()
-                all_drafts = all_drafts[:-keep]
-                all_drafts.reverse()
-                logger.info("After keeping %d newest: %d drafts to process", keep, len(all_drafts))
+                # Sort by update_time descending so newest come first
+                all_drafts.sort(
+                    key=lambda d: _parse_update_time(d.get("update_time", "")) or datetime.min,
+                    reverse=True,
+                )
+                # Remove the N newest from the deletion list — keep them
+                all_drafts = all_drafts[keep:]
+                logger.info("After keeping %d newest: %d drafts to delete", keep, len(all_drafts))
 
             # Filter: after date
             if after_date:
+                after_dt = datetime.strptime(after_date, "%Y-%m-%d")
                 filtered = []
                 for d in all_drafts:
-                    # Try to parse the update time
-                    try:
-                        # Common formats: "2026-05-21 23:45", "05-21 23:45", "23:45"
-                        t = d.get("update_time", "")
-                        if ":" in t:
-                            filtered.append(d)  # Keep all with date strings
-                        else:
-                            filtered.append(d)
-                    except (ValueError, TypeError):
+                    dt = _parse_update_time(d.get("update_time", ""))
+                    if dt is not None and dt >= after_dt:
                         filtered.append(d)
                 all_drafts = filtered
                 logger.info("After date filter: %d drafts to process", len(all_drafts))
-
-            summary["to_delete"] = len(all_drafts)
 
             # Limit by max
             if max_delete > 0 and len(all_drafts) > max_delete:
                 all_drafts = all_drafts[:max_delete]
                 logger.info("Limited to max %d drafts", max_delete)
+
+            summary["to_delete"] = len(all_drafts)
 
             if dry_run:
                 logger.info("=== DRY RUN — no deletions performed ===")
@@ -418,6 +558,14 @@ async def main() -> None:
     """CLI entry point."""
     args = parse_args()
 
+    # Validate --after format
+    if args.after:
+        try:
+            datetime.strptime(args.after, "%Y-%m-%d")
+        except ValueError:
+            logger.error("无效的 --after 日期格式：'%s'（应为 YYYY-MM-DD，例如 --after 2026-05-01）", args.after)
+            sys.exit(1)
+
     # --confirm not set = dry run
     dry_run = not args.confirm
 
@@ -449,8 +597,9 @@ async def main() -> None:
     print(f"   Mode:               {'🟡 DRY RUN' if dry_run else '🟢 LIVE DELETE'}")
     print("=" * 50)
 
-    # Clean up diagnostic screenshots after run
-    _cleanup_own_screenshots()
+    # Clean up diagnostic screenshots only on error-free runs
+    if summary.get("errors", 0) == 0:
+        _cleanup_own_screenshots()
 
 
 def _cleanup_own_screenshots() -> None:
