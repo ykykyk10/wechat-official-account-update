@@ -1,9 +1,14 @@
 import asyncio
 import os
-import logging
 import argparse
 import json
 from datetime import datetime
+
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from src.config import AUTH_DATA_PATH, setup_logging
 from playwright.async_api import async_playwright
 from playwright_stealth import Stealth
 async def stealth(page):
@@ -11,19 +16,10 @@ async def stealth(page):
     await s.apply_stealth_async(page)
 
 # Configuration
-BASE_DIR = "/app" if os.path.isdir("/app/scripts") else os.path.expanduser("~/claude_workspace/wechat_publish")
-AUTH_DATA_PATH = os.path.join(BASE_DIR, "auth", "mp_weixin_auth.json")
 HOME_URL = "https://mp.weixin.qq.com/"
-# MUST match the exact User-Agent used in wechat_auth_capture.py
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 
-# Logging setup
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-)
-logger = logging.getLogger("wechat_session_auditor")
+logger = setup_logging("wechat_session_auditor")
 
 async def audit_session(x11_platform: bool = True):
     """
@@ -59,7 +55,7 @@ async def audit_session(x11_platform: bool = True):
             await stealth(page)
             
             logger.info(f"Navigating to {HOME_URL} to verify session...")
-            response = await page.goto(HOME_URL, wait_until="networkidle")
+            await page.goto(HOME_URL, wait_until="networkidle")
             
             # Give it a moment for any JS redirects to settle
             await asyncio.sleep(3)
@@ -70,7 +66,7 @@ async def audit_session(x11_platform: bool = True):
 
             # Prepare diagnostic timestamp and directory
             ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-            diag_dir = os.path.join(BASE_DIR, "auth")
+            diag_dir = os.path.dirname(AUTH_DATA_PATH)
 
             # 1. Check for Blocked indicators — three sub-types
             # 1a. Captcha interception

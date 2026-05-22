@@ -11,6 +11,7 @@ services:
           cpus: '2.0'
           memory: 4G
     volumes:
+      - ./src:/app/src
       - ./scripts:/app/scripts
       - ./auth:/app/auth
       - ./qingyan_output:/app/qingyan_output

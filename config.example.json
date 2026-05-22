@@ -1,0 +1,7 @@
+{
+  "EMAIL_ACCOUNT": "your_email@qq.com",
+  "EMAIL_PASSWORD": "your_auth_code",
+  "IMAP_SERVER": "imap.qq.com",
+  "IMAP_PORT": 993,
+  "QINGYAN_FOLDER": "your_qingyan_imap_folder"
+}
