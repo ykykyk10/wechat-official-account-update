@@ -50,9 +50,21 @@ while [[ $# -gt 0 ]]; do
 done
 
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S')
-OUTPUT=$(sudo docker compose run --rm ${DOCKER_ARGS:-} wechat-publisher \
+
+# 兜底杀进程：timeout 未能终止时强杀整个 docker-compose 进程树
+# 用 -9 (SIGKILL) 确保进程无法忽略
+(sleep 310; sudo pkill -9 -f "docker compose.*publish\\.py" 2>/dev/null) &
+KILLER_PID=$!
+
+set +e  # 临时关闭 -e，允许 timeout 非零退出不终止脚本
+# --kill-after=30: 先 SIGTERM，30s 后 SIGKILL，防止进程忽略 SIGTERM
+OUTPUT=$(sudo timeout --kill-after=30 300 docker compose run --rm ${DOCKER_ARGS:-} wechat-publisher \
     python3 /app/scripts/publish.py $EXTRA_ARGS 2>&1)
 EXIT_CODE=$?
+set -e
+
+# 清理兜底杀进程
+kill $KILLER_PID 2>/dev/null || true
 
 if [ $EXIT_CODE -eq 0 ]; then
     # 成功 — 完全静默，不发送任何通知
