@@ -230,8 +230,10 @@ async def _publish_with_playwright(
                 "?t=media/appmsg_edit_v2&action=edit&isNew=1"
                 f"&type=77&token={token}&lang=zh_CN"
             )
-            await page.goto(editor_url, wait_until="domcontentloaded")
-            await page.wait_for_timeout(4000)
+            await page.goto(editor_url, wait_until="networkidle", timeout=60000)
+            await page.wait_for_timeout(2000)
+            # Wait for ProseMirror editor to be fully initialized
+            await page.wait_for_selector(".ProseMirror", timeout=30000)
 
             # Fill title
             await _three_tier_fill(page, ".title-editor__input", subject)
