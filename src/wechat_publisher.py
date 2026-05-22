@@ -7,9 +7,10 @@ Core flow:
   3. Launch headless Chromium, log into MP.weixin.qq.com
   4. Fill title + HTML body into the editor
   5. Upload cover image
-  6. Set original declaration (toggle + checkbox + author name)
-  7. Save as draft
-  8. Verify draft exists in the article list
+  6. Set article collection (album/tag)
+  7. Set original declaration with quick reprint toggle + author name
+  8. Save as draft
+  9. Verify draft exists in the article list
 """
 
 import asyncio
@@ -272,12 +273,16 @@ async def _publish_with_playwright(
             else:
                 logger.warning("No cover to upload, skipping")
 
-            # ── Step 6: Original declaration ──────────────────────────
-            logger.info("[Step 6/8] Original declaration...")
+            # ── Step 6: Collection setup ─────────────────────────────
+            logger.info("[Step 6/9] Collection setup...")
+            await _set_collection(page)
+
+            # ── Step 7: Original declaration ──────────────────────────
+            logger.info("[Step 7/9] Original declaration...")
             await _set_original_article(page)
 
-            # ── Step 7: Save draft ──────────────────────────────────
-            logger.info("[Step 7/8] Saving to draft...")
+            # ── Step 8: Save draft ──────────────────────────────────
+            logger.info("[Step 8/9] Saving to draft...")
             await page.evaluate(
                 """() => {
                     const btns = document.querySelectorAll("button");
@@ -291,7 +296,7 @@ async def _publish_with_playwright(
             )
             await asyncio.sleep(5)
 
-            # ── Step 8: Verify ──────────────────────────────────────
+            # ── Step 9: Verify ──────────────────────────────────────
             found = await _verify_draft(page, subject, token)
             if found:
                 logger.info("SUCCESS: Article found in draft list.")
@@ -1021,6 +1026,188 @@ async def _verify_draft(page, subject: str, token: str | None = None) -> bool:
     return False
 
 
+async def _set_collection(page, collection_name: str | None = None) -> bool:
+    """Set article collection (album/tag) in the right panel.
+
+    Must be called BEFORE opening the 原创声明 dialog (while page is clear).
+    Steps:
+    1. Click "未添加" next to 合集
+    2. Click the "请选择合集" input in the popup to open dropdown
+    3. Select the target collection name from the dropdown
+    4. Click "确认" to close the popup
+
+    Failure is non-fatal: logs warning, proceeds without setting.
+    """
+    from src.config import COLLECTION_NAME
+
+    collection = collection_name or COLLECTION_NAME
+    logger.info("[合集] Setting collection: %s", collection)
+
+    # ── Step 1: Click "未添加" next to 合集 ─────────────────────────
+    logger.info("[合集] Step 1: Clicking 未添加...")
+    not_added_clicked = False
+
+    for sel in [
+        '#js_article_tags_area span:has-text("未添加")',
+        '#js_article_tags_area span.js_article_tags_content',
+        '#js_article_tags_area label div span',
+        'span.lbl_content_after.lbl_content_desc',
+    ]:
+        try:
+            el = page.locator(sel).first
+            if await el.count() > 0 and await el.is_visible(timeout=3000):
+                await el.click(force=True, timeout=3000)
+                not_added_clicked = True
+                logger.info("[合集] Clicked 未添加 via Playwright: %s", sel)
+                break
+        except Exception as e:
+            logger.warning("[合集] Selector %s failed: %s", sel, e)
+
+    if not not_added_clicked:
+        not_added_clicked = await page.evaluate("""() => {
+            const sel = document.querySelector('#js_article_tags_area .js_article_tags_content');
+            if (sel && sel.offsetParent !== null && sel.textContent.trim() === '未添加') {
+                sel.click(); return true;
+            }
+            const all = document.querySelectorAll('span, div, label');
+            for (const el of all) {
+                if (el.offsetParent !== null && el.textContent.trim() === '未添加') {
+                    el.click(); return true;
+                }
+            }
+            return false;
+        }""")
+        if not_added_clicked:
+            logger.info("[合集] Clicked 未添加 via JS evaluate")
+
+    if not not_added_clicked:
+        logger.warning("[合集] Could not find 未添加, proceeding without collection")
+        return False
+
+    await page.wait_for_timeout(1000)
+
+    # ── Step 2: Click "请选择合集" input in popup ───────────────────
+    logger.info("[合集] Step 2: Clicking 请选择合集 input...")
+    input_clicked = False
+
+    try:
+        inp = page.locator('input[placeholder="请选择合集"]').first
+        if await inp.count() > 0 and await inp.is_visible(timeout=3000):
+            await inp.click(force=True, timeout=3000)
+            await page.wait_for_timeout(500)
+            input_clicked = True
+            logger.info("[合集] Clicked 请选择合集 via Playwright")
+    except Exception as e:
+        logger.warning("[合集] Input selector failed: %s", e)
+
+    if not input_clicked:
+        input_clicked = await page.evaluate("""() => {
+            const inp = document.querySelector('input[placeholder="请选择合集"]');
+            if (inp && inp.offsetParent !== null) {
+                inp.focus(); inp.click();
+                return true;
+            }
+            return false;
+        }""")
+        if input_clicked:
+            await page.wait_for_timeout(500)
+            logger.info("[合集] Clicked 请选择合集 via JS evaluate")
+
+    if not input_clicked:
+        logger.warning("[合集] Could not find 请选择合集 input, proceeding")
+        return False
+
+    await page.wait_for_timeout(500)
+
+    # ── Step 3: Select collection from dropdown ────────────────────
+    logger.info("[合集] Step 3: Selecting %s from dropdown...", collection)
+    selected = False
+
+    try:
+        opt = page.locator(f'li.select-opt-li:has-text("{collection}")').first
+        if await opt.count() > 0 and await opt.is_visible(timeout=3000):
+            await opt.click(force=True, timeout=3000)
+            selected = True
+            logger.info("[合集] Selected %s via Playwright", collection)
+    except Exception as e:
+        logger.warning("[合集] Option selector failed: %s", e)
+
+    if not selected:
+        selected = await page.evaluate("""(name) => {
+            const items = document.querySelectorAll('li.select-opt-li');
+            for (const item of items) {
+                if (item.textContent.trim() === name && item.offsetParent !== null) {
+                    item.click(); return true;
+                }
+            }
+            const all = document.querySelectorAll('li');
+            for (const item of all) {
+                if (item.textContent.trim() === name && item.offsetParent !== null) {
+                    item.click(); return true;
+                }
+            }
+            return false;
+        }""", collection)
+        if selected:
+            logger.info("[合集] Selected %s via JS evaluate", collection)
+
+    if not selected:
+        logger.warning("[合集] Could not find '%s' in dropdown, proceeding", collection)
+        return False
+
+    await page.wait_for_timeout(500)
+
+    # ── Step 4: Click 确认 ─────────────────────────────────────────
+    logger.info("[合集] Step 4: Clicking 确认...")
+    confirmed = False
+
+    for sel in [
+        'button.weui-desktop-btn_primary',  # The confirm button in popup
+        'button:has-text("确认")',
+    ]:
+        try:
+            btn = page.locator(sel).first
+            if await btn.count() > 0 and await btn.is_visible(timeout=3000):
+                await btn.click(force=True, timeout=3000)
+                confirmed = True
+                logger.info("[合集] Clicked 确认 via Playwright: %s", sel)
+                break
+        except Exception as e:
+            logger.warning("[合集] Confirm selector %s failed: %s", sel, e)
+
+    if not confirmed:
+        confirmed = await page.evaluate("""() => {
+            // Scope to the collection popup (an mp-image-product-dialog)
+            const dialogs = document.querySelectorAll('mp-image-product-dialog');
+            for (const d of dialogs) {
+                if (d.offsetParent === null) continue;
+                if ((d.textContent || '').includes('合集')) {
+                    const btn = d.querySelector('.weui-desktop-btn_primary, button');
+                    if (btn && btn.textContent.trim() === '确认') {
+                        btn.click(); return true;
+                    }
+                }
+            }
+            // Fallback
+            const btns = document.querySelectorAll('button');
+            for (const btn of btns) {
+                if (btn.textContent.trim() === '确认' && btn.offsetParent !== null) {
+                    btn.click(); return true;
+                }
+            }
+            return false;
+        }""")
+        if confirmed:
+            logger.info("[合集] Clicked 确认 via JS evaluate")
+
+    if confirmed:
+        logger.info("[合集] ✅ Collection set to: %s", collection)
+        return True
+    else:
+        logger.warning("[合集] Could not click 确认, proceeding anyway")
+        return False
+
+
 async def _set_original_article(page, author: str | None = None) -> bool:
     """Toggle 原创声明 on and fill author name.
 
@@ -1236,6 +1423,49 @@ async def _set_original_article(page, author: str | None = None) -> bool:
 
     if author_filled:
         await _take_diagnostic_screenshot(page, "original_author_filled")
+
+    # ── Step 3: Toggle on 快捷转载 (quick reprint) ─────────────────
+    logger.info("[原创声明] Step 3: Toggling 快捷转载...")
+    reprint_toggled = False
+
+    for rp_sel in [
+        'mp-image-product-dialog .weui-desktop-switch',
+        'mp-image-product-dialog .weui-desktop-switch__box',
+        'mp-image-product-dialog label > div.weui-desktop-switch__box',
+    ]:
+        try:
+            el = page.locator(rp_sel).first
+            if await el.count() > 0 and await el.is_visible(timeout=3000):
+                await el.click(force=True, timeout=3000)
+                reprint_toggled = True
+                logger.info("[原创声明] 快捷转载 toggled via Playwright: %s", rp_sel)
+                break
+        except Exception as e:
+            logger.warning("[原创声明] 快捷转载 selector %s failed: %s", rp_sel, e)
+
+    if not reprint_toggled:
+        reprint_toggled = await page.evaluate("""() => {
+            const dlg = document.querySelector('mp-image-product-dialog');
+            if (!dlg || dlg.offsetParent === null) return false;
+            const box = dlg.querySelector('.weui-desktop-switch__box');
+            if (box && box.offsetParent !== null) { box.click(); return true; }
+            // Broader search: find labels with "转载" text
+            const labels = dlg.querySelectorAll('label');
+            for (const label of labels) {
+                const txt = label.textContent || '';
+                if (txt.includes('转载') && label.offsetParent !== null) {
+                    const d = label.querySelector('div');
+                    if (d) { d.click(); return true; }
+                    label.click(); return true;
+                }
+            }
+            return false;
+        }""")
+        if reprint_toggled:
+            logger.info("[原创声明] 快捷转载 toggled via JS evaluate")
+
+    if not reprint_toggled:
+        logger.warning("[原创声明] Could not toggle 快捷转载, proceeding anyway")
 
     # ── Done: dialog stays open, state is already captured ─────────
     # WeChat editor stores the declaration state on the form even while

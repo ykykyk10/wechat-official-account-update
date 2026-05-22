@@ -80,6 +80,9 @@ if _cfg_output and os.path.isdir(_cfg_output):
 # ── Author name for original article declaration ────────────────────
 AUTHOR_NAME: str = get("AUTHOR_NAME", "铁拳无敌孙南山")
 
+# ── Collection (article tag) name ────────────────────────────────────
+COLLECTION_NAME: str = get("COLLECTION_NAME", "雅思英文文章")
+
 # ── Directory assurance ─────────────────────────────────────────────
 def ensure_dirs() -> None:
     """Create all required directories if they don't exist."""
