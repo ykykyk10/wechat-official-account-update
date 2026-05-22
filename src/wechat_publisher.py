@@ -1049,9 +1049,8 @@ async def _set_collection(page, collection_name: str | None = None) -> bool:
 
     for sel in [
         '#js_article_tags_area span:has-text("未添加")',
-        '#js_article_tags_area span.js_article_tags_content',
-        '#js_article_tags_area label div span',
-        'span.lbl_content_after.lbl_content_desc',
+        '#js_article_tags_area label div span:has-text("未添加")',
+        'span.lbl_content_after.lbl_content_desc:has-text("未添加")',
     ]:
         try:
             el = page.locator(sel).first
