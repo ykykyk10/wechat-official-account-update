@@ -78,7 +78,7 @@ if _cfg_output and os.path.isdir(_cfg_output):
     OUTPUT_DIR = _cfg_output
 
 # ── Author name for original article declaration ────────────────────
-
+AUTHOR_NAME: str = get("AUTHOR_NAME", "铁拳无敌孙南山")
 
 # ── Directory assurance ─────────────────────────────────────────────
 def ensure_dirs() -> None:

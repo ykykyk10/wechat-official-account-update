@@ -7,8 +7,9 @@ Core flow:
   3. Launch headless Chromium, log into MP.weixin.qq.com
   4. Fill title + HTML body into the editor
   5. Upload cover image
-  6. Save as draft
-  7. Verify draft exists in the article list
+  6. Set original declaration (toggle + checkbox + author name)
+  7. Save as draft
+  8. Verify draft exists in the article list
 """
 
 import asyncio
@@ -57,7 +58,7 @@ async def publish(headful: bool = False, cover_only: bool = False) -> bool:
     _log_config_diagnostics()
 
     # ── Step 1: Extract content ─────────────────────────────────────
-    logger.info("[Step 1/7] Extracting content...")
+    logger.info("[Step 1/8] Extracting content...")
     email_data = extract_latest_qingyan()
     if not email_data["success"]:
         logger.warning("Email extraction failed: %s", email_data.get("error"))
@@ -73,7 +74,7 @@ async def publish(headful: bool = False, cover_only: bool = False) -> bool:
     logger.info("Title: %s", subject)
 
     # ── Step 2: Generate cover ──────────────────────────────────────
-    logger.info("[Step 2/7] Generating cover image...")
+    logger.info("[Step 2/8] Generating cover image...")
     cleanup_old_covers()
     # Pass full content text for theme/keyword detection
     cover_path = generate_cover(subject, content_text=content_text)
@@ -209,7 +210,7 @@ async def _publish_with_playwright(
 
         try:
             # ── Step 3: Authenticate & obtain token ─────────────────
-            logger.info("[Step 3/7] Authenticating...")
+            logger.info("[Step 3/8] Authenticating...")
             await page.goto(
                 "https://mp.weixin.qq.com/", wait_until="networkidle"
             )
@@ -222,7 +223,7 @@ async def _publish_with_playwright(
             logger.info("Token extracted: %s...", token[:6])
 
             # ── Step 4: Navigate to editor ─────────────────────────
-            logger.info("[Step 4/7] Navigating to editor...")
+            logger.info("[Step 4/8] Navigating to editor...")
             editor_url = (
                 "https://mp.weixin.qq.com/cgi-bin/appmsg"
                 "?t=media/appmsg_edit_v2&action=edit&isNew=1"
@@ -254,7 +255,7 @@ async def _publish_with_playwright(
             # Flow:
             #   1. Upload cover image into editor body (正文) via toolbar 图片 → 本地上传
             #   2. Click cover settings → "从正文选择" → pick image → set as cover
-            logger.info("[Step 5/7] Setting cover image via body upload...")
+            logger.info("[Step 5/8] Setting cover image via body upload...")
             if cover_path:
                 # Step 5a: Upload image to editor body
                 body_ok = await _upload_image_to_body(page, cover_path)
@@ -271,8 +272,12 @@ async def _publish_with_playwright(
             else:
                 logger.warning("No cover to upload, skipping")
 
-# ── Step 6: Save draft ──────────────────────────────────
-            logger.info("[Step 6/7] Saving to draft...")
+            # ── Step 6: Original declaration ──────────────────────────
+            logger.info("[Step 6/8] Original declaration...")
+            await _set_original_article(page)
+
+            # ── Step 7: Save draft ──────────────────────────────────
+            logger.info("[Step 7/8] Saving to draft...")
             await page.evaluate(
                 """() => {
                     const btns = document.querySelectorAll("button");
@@ -286,7 +291,7 @@ async def _publish_with_playwright(
             )
             await asyncio.sleep(5)
 
-            # ── Step 7: Verify ──────────────────────────────────────
+            # ── Step 8: Verify ──────────────────────────────────────
             found = await _verify_draft(page, subject, token)
             if found:
                 logger.info("SUCCESS: Article found in draft list.")
@@ -1014,6 +1019,235 @@ async def _verify_draft(page, subject: str, token: str | None = None) -> bool:
         logger.warning("Verification attempt %d/3 failed, retrying...", attempt + 1)
 
     return False
+
+
+async def _set_original_article(page, author: str | None = None) -> bool:
+    """Toggle 原创声明 on and fill author name.
+
+    Does NOT click "确定" / close the dialog — the WeChat editor captures
+    the declaration state (toggle + checkbox + author name) directly into
+    the form, even with the dialog still open. Saving the draft preserves it.
+
+    Returns True if declaration was successfully applied.
+    Failure is non-fatal: logs warning, proceeds without declaration.
+    """
+    from src.config import AUTHOR_NAME
+
+    author = author or AUTHOR_NAME
+
+    # ── Step 1: Find and click 原创 toggle ───────────────────────────
+    logger.info("[原创声明] Step 1: Finding 原创 toggle...")
+    toggle_clicked = False
+
+    # Strategy A: Playwright locators
+    toggle_selectors = [
+        '#js_original',                           # WeChat MP 原创 section ID
+        '#js_original .setting-group__switch',     # Switch toggle within section
+        '#js_original .weui-desktop-switch',       # WeUI switch component
+        '.setting-group__title:has-text("原创")',
+        'span:has-text("声明原创")',
+        'label:has-text("原创声明")',
+        'button:has-text("声明原创")',
+    ]
+    for sel in toggle_selectors:
+        try:
+            el = page.locator(sel).first
+            if await el.count() > 0 and await el.is_visible():
+                await el.click(force=True, timeout=5000)
+                logger.info("[原创声明] Clicked 原创 via Playwright: %s", sel)
+                await _take_diagnostic_screenshot(page, "original_toggle_clicked")
+                toggle_clicked = True
+                break
+        except Exception as e:
+            logger.warning("[原创声明] Toggle selector %s failed: %s", sel, e)
+
+    # Strategy B: JS evaluate broad search (fallback)
+    if not toggle_clicked:
+        toggle_clicked = await page.evaluate("""() => {
+            // Priority 1: Click the #js_original section directly
+            const jsOrig = document.querySelector('#js_original');
+            if (jsOrig && jsOrig.offsetParent !== null) {
+                // Try to find a switch/checkbox inside
+                const sw = jsOrig.querySelector('.setting-group__switch, .weui-desktop-switch, input[type="checkbox"]');
+                if (sw && sw.offsetParent !== null) { sw.click(); return true; }
+                // Otherwise click the title
+                const title = jsOrig.querySelector('.setting-group__title');
+                if (title && title.offsetParent !== null) { title.click(); return true; }
+                // Fallback: click the section itself
+                jsOrig.click();
+                return true;
+            }
+            // Priority 2: Exact text match for "原创" in setting-group__title
+            const titles = document.querySelectorAll('.setting-group__title');
+            for (const el of titles) {
+                if (el.textContent.trim() === '原创' && el.offsetParent !== null) {
+                    el.click();
+                    return true;
+                }
+            }
+            // Priority 3: Exact text match for "声明原创" / "原创声明"
+            const texts = ['声明原创', '原创声明'];
+            for (const t of texts) {
+                const els = document.querySelectorAll('span, label, div, button, a');
+                for (const el of els) {
+                    if (el.textContent.trim() === t && el.offsetParent !== null) {
+                        el.click();
+                        return true;
+                    }
+                }
+            }
+            // Priority 4: Tag-whitelisted exact match
+            const allEls = document.querySelectorAll('button, label, span, div');
+            for (const el of allEls) {
+                const txt = (el.textContent || '').trim();
+                if (el.offsetParent !== null
+                    && (txt === '声明原创' || txt === '原创声明' || txt === '原创')
+                    && (el.tagName === 'BUTTON' || el.tagName === 'LABEL' || el.tagName === 'SPAN' || el.tagName === 'DIV')
+                    && txt.length < 20) {
+                    el.click();
+                    return true;
+                }
+            }
+            return false;
+        }""")
+        if toggle_clicked:
+            logger.info("[原创声明] Clicked 原创 via JS evaluate")
+
+    if not toggle_clicked:
+        await _take_diagnostic_screenshot(page, "original_toggle_not_found")
+        logger.warning("[原创声明] Could not find 原创 toggle, proceeding without declaration")
+        return False
+
+    # ── Step 2: Check the original declaration agreement ─────────────
+    logger.info("[原创声明] Step 2: Checking original agreement...")
+    await page.wait_for_timeout(800)
+    agreement_checked = False
+
+    # Strategy A: Playwright locator - click the actual checkbox icon
+    for ag_sel in [
+        'mp-image-product-dialog i.weui-desktop-icon-checkbox',
+        '.claim__original-dialog i.weui-desktop-icon-checkbox',
+        'i.weui-desktop-icon-checkbox',
+        'mp-image-product-dialog .original_agreement label',
+        '.claim__original-dialog .original_agreement label',
+        'label:has-text("我已阅读并同意")',
+    ]:
+        try:
+            el = page.locator(ag_sel).first
+            if await el.count() > 0 and await el.is_visible(timeout=3000):
+                await el.click(force=True, timeout=3000)
+                logger.info("[原创声明] Agreement checkbox clicked via Playwright: %s", ag_sel)
+                await _take_diagnostic_screenshot(page, "original_agreement_checked")
+                agreement_checked = True
+                await page.wait_for_timeout(500)
+                break
+        except Exception as e:
+            logger.warning("[原创声明] Agreement selector %s failed: %s", ag_sel, e)
+
+    # Strategy B: JS evaluate - direct checkbox manipulation
+    if not agreement_checked:
+        agreement_checked = await page.evaluate("""() => {
+            const selectors = ['mp-image-product-dialog', '.claim__original-dialog', '.original_dialog', '.weui-desktop-dialog'];
+            for (const sel of selectors) {
+                const dialogs = document.querySelectorAll(sel);
+                for (const d of dialogs) {
+                    if (d.offsetParent === null) continue;
+                    const icon = d.querySelector('i.weui-desktop-icon-checkbox');
+                    if (icon && icon.offsetParent !== null) {
+                        icon.click();
+                        icon.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+                        const label = icon.closest('label');
+                        if (label) {
+                            label.click();
+                            label.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+                        }
+                        return true;
+                    }
+                    const label = d.querySelector('.original_agreement label');
+                    if (label && label.offsetParent !== null) {
+                        label.click();
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }""")
+        if agreement_checked:
+            await page.wait_for_timeout(500)
+            logger.info("[原创声明] Agreement checkbox clicked via JS evaluate")
+
+    if not agreement_checked:
+        logger.warning("[原创声明] Could not find agreement checkbox, proceeding anyway")
+
+    # ── Step 2b: Fill author name (AFTER agreement, to avoid React reset) ──
+    logger.info("[原创声明] Step 2b: Filling author name: %s", author)
+    await page.wait_for_timeout(500)
+
+    author_filled = False
+
+    # Strategy A: Use locator.fill() with force=True to bypass overlay
+    try:
+        inp = page.locator('input.js_author').first
+        if await inp.count() > 0:
+            await inp.wait_for(state='visible', timeout=5000)
+            await page.wait_for_timeout(300)
+            await inp.fill(author, force=True)
+            await page.wait_for_timeout(500)
+            actual_value = await inp.input_value()
+            if actual_value == author:
+                author_filled = True
+                logger.info("[原创声明] Author name filled via fill(force=True), verified: %s", actual_value)
+            else:
+                logger.warning("[原创声明] fill() mismatch: '%s' vs '%s'", actual_value, author)
+        else:
+            logger.warning("[原创声明] input.js_author not found")
+    except Exception as e:
+        logger.warning("[原创声明] fill(force=True) failed: %s", e)
+
+    # Strategy B: JS + InputEvent (if fill failed)
+    if not author_filled:
+        logger.warning("[原创声明] fill() failed, trying InputEvent approach...")
+        result = await page.evaluate("""(author) => {
+            const inp = document.querySelector('input.js_author');
+            if (!inp) return JSON.stringify({ok: false, reason: 'input not found'});
+            // Focus first to ensure React is listening
+            inp.focus();
+            // Set value with native setter + InputEvent
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+            setter.call(inp, author);
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            inp.dispatchEvent(new Event('change', { bubbles: true }));
+            inp.dispatchEvent(new Event('blur', { bubbles: true }));
+            // Wait for React to process
+            return new Promise(resolve => {
+                setTimeout(() => {
+                    const finalValue = inp.value;
+                    const rendered = inp.getAttribute('value') || inp.value;
+                    resolve(JSON.stringify({ok: finalValue === author, actual: finalValue, rendered: rendered}));
+                }, 200);
+            });
+        }""" , author)
+        parsed = json.loads(result)
+        if parsed.get('ok'):
+            author_filled = True
+            logger.info("[原创声明] Author name filled via InputEvent, verified: %s", parsed.get('actual'))
+        else:
+            logger.warning("[原创声明] InputEvent approach failed: %s", parsed)
+
+    if author_filled:
+        await _take_diagnostic_screenshot(page, "original_author_filled")
+
+    # ── Done: dialog stays open, state is already captured ─────────
+    # WeChat editor stores the declaration state on the form even while
+    # the <mp-image-product-dialog> is still visible, so we proceed
+    # directly to saving the draft.
+    ok = toggle_clicked and agreement_checked and author_filled
+    if ok:
+        logger.info("[原创声明] ✅ Original declaration applied (dialog kept open, state captured)")
+    else:
+        logger.warning("[原创声明] ⚠️ Incomplete declaration (toggle=%s, agreement=%s, author=%s)",
+                       toggle_clicked, agreement_checked, author_filled)
+    return ok
 
 
 async def _take_diagnostic_screenshot(page, label: str) -> str:
