@@ -103,6 +103,7 @@ def send_timeout_notification(to_addr: Optional[str] = None) -> bool:
     """
     email_acct, email_pw, smtp_server, smtp_port = _get_email_creds()
     if not smtp_server or not email_acct or not email_pw:
+        logger.error("SMTP not configured: set SMTP_SERVER, EMAIL_ACCOUNT, EMAIL_PASSWORD")
         return False
 
     to = to_addr or email_acct

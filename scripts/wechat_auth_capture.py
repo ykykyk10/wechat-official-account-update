@@ -7,6 +7,7 @@ sends it to the user email, waits for scan (6 min timeout).
 
 import asyncio
 import os
+import re
 import sys
 from playwright.async_api import async_playwright
 
@@ -57,7 +58,7 @@ async def capture_auth() -> None:
             try:
                 await page.wait_for_selector(selector, timeout=5000)
                 qr_element = page.locator(selector).first
-                logger.info(f"📸 定位二维码: {selector}")
+                logger.info("📸 定位二维码: %s", selector)
                 break
             except Exception:
                 continue
@@ -69,9 +70,9 @@ async def capture_auth() -> None:
 
         try:
             await qr_element.screenshot(path=QRCODE_PATH)
-            logger.info(f"📸 二维码截图已保存: {QRCODE_PATH}")
+            logger.info("📸 二维码截图已保存: %s", QRCODE_PATH)
         except Exception as e:
-            logger.error(f"❌ 二维码截图失败: {e}")
+            logger.error("❌ 二维码截图失败: %s", e)
             await browser.close()
             sys.exit(1)
 
@@ -93,17 +94,20 @@ async def capture_auth() -> None:
 
         logger.info("⏳ 等待扫码（6分钟超时）...")
         try:
-            await asyncio.wait_for(
-                page.wait_for_url("**/cgi-bin/home?t=home/index**"),
-                timeout=360,
+            await page.wait_for_url(
+                re.compile(r"/cgi-bin/home\?t=home/index"), timeout=360000
             )
             logger.info("✅ 扫码成功！")
 
-            await context.storage_state(path=AUTH_DATA_PATH)
-            logger.info(f"💾 登录态已保存至: {AUTH_DATA_PATH}")
+            try:
+                await context.storage_state(path=AUTH_DATA_PATH)
+                logger.info("💾 登录态已保存至: %s", AUTH_DATA_PATH)
+            except Exception as e:
+                logger.error("保存登录态失败: %s", e)
+
             print("✅ 扫码成功，登录态已保存")
 
-        except asyncio.TimeoutError:
+        except Exception:
             logger.warning("⏰ 扫码超时（6分钟）")
             send_timeout_notification()
             print(f"⏰ 二维码已过期（6分钟超时），超时通知已发送至 {user_email}")

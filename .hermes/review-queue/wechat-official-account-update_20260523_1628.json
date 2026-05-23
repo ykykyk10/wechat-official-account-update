@@ -1,0 +1,11 @@
+{
+  "id": "wechat-official-account-update_20260523_1628",
+  "project": "wechat-official-account-update",
+  "branch": "devlop-2026-05-23-155945-cover-api-email-auth",
+  "commit": "3c43354",
+  "diff_path": "/tmp/review-diff-wechat-official-account-update.diff",
+  "changed_files": ["src/config.py", "src/cover_generator.py", "src/email_sender.py", "src/email_extractor.py", "scripts/wechat_auth_capture.py", ".env.example", "README.md", "SKILL.md"],
+  "summary": "通用封面API（OpenAI/Anthropic/Gemini/CogView）+ 邮箱扫码登录（headless+SMTP+6min超时）",
+  "status": "pending",
+  "created_at": "2026-05-23 16:28:16"
+}

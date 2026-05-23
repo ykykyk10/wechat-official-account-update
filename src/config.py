@@ -90,6 +90,7 @@ GEMINI_API_KEY: str = get("GEMINI_API_KEY", "")
 PROMPT_API_BASE_URL: str = get("PROMPT_API_BASE_URL", "")
 PROMPT_API_KEY: str = get("PROMPT_API_KEY", "")
 PROMPT_MODEL: str = get("PROMPT_MODEL", "gpt-4o-mini")
+PROMPT_PROVIDER: str = get("PROMPT_PROVIDER", "")
 
 # ── Cover image generation (OpenAI-compatible / CogView) ─────────────
 COVER_API_BASE_URL: str = get("COVER_API_BASE_URL", "")

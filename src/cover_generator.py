@@ -292,7 +292,7 @@ def _generate_cover_via_cogview(
                             "image may be affected"
                         )
 
-            image_url = data.get("data", [{}])[0].get("url")
+            image_url = (data.get("data") or [{}])[0].get("url")
             if not image_url:
                 logger.error("No image URL in response")
                 if attempt < MAX_RETRIES:
@@ -335,13 +335,13 @@ def _generate_cover_via_openai_image(
     """
     model = get("COVER_MODEL", "dall-e-3")
     size = get("COVER_SIZE", "1792x1024")
-    base_url = base_url.rstrip("/")
+    api_base_url = base_url.rstrip("/")
 
     prompt = _build_enhanced_prompt(title, content_text, theme)
 
     for attempt in range(1, MAX_RETRIES + 1):
         try:
-            url = f"{base_url}/images/generations"
+            url = f"{api_base_url}/images/generations"
             body = {
                 "model": model,
                 "prompt": prompt,
@@ -372,11 +372,11 @@ def _generate_cover_via_openai_image(
             if "url" in img_data:
                 image_url = img_data["url"]
             elif "b64_json" in img_data:
-                img_bytes = base64.b64decode(img_data["b64_json"])
+                img = Image.open(BytesIO(base64.b64decode(img_data["b64_json"])))
+                img = _center_crop(img, COVER_WIDTH, COVER_HEIGHT)
                 cover_path = os.path.join(COVERS_DIR, f"cover_{title_hash}.jpg")
                 os.makedirs(COVERS_DIR, exist_ok=True)
-                with open(cover_path, "wb") as f:
-                    f.write(img_bytes)
+                img.save(cover_path, "JPEG", quality=95)
                 logger.info("Cover saved from b64: %s", cover_path)
                 return cover_path
 
@@ -614,27 +614,19 @@ def _generate_prompt_via_anthropic(title: str, content_text: str = "") -> str | 
 
 
 def _build_enhanced_prompt(title: str, content_text: str, theme: str) -> str:
-    """Build enhanced prompt using best available provider.
-
-    Priority: OpenAI-compatible → Anthropic → Gemini → template
-    """
-    # Try OpenAI-compatible prompt API first
-    prompt = _generate_prompt_via_openai(title, content_text)
+    """Build enhanced prompt using provider specified by PROMPT_PROVIDER."""
+    provider = get("PROMPT_PROVIDER", "").lower()
+    if provider == "anthropic":
+        prompt = _generate_prompt_via_anthropic(title, content_text)
+    else:
+        prompt = _generate_prompt_via_openai(title, content_text)
     if prompt:
         return prompt
 
-    # Try Anthropic if base_url contains "anthropic"
-    if "anthropic" in (get("PROMPT_API_BASE_URL", "") or "").lower():
-        prompt = _generate_prompt_via_anthropic(title, content_text)
-        if prompt:
-            return prompt
-
-    # Gemini fallback (existing)
     prompt = _generate_gemini_prompt(title, content_text)
     if prompt:
         return prompt
 
-    # Template fallback
     return _build_template_prompt(title, content_text, theme)
 
 
