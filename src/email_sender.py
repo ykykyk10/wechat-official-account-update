@@ -53,7 +53,7 @@ def send_qrcode_email(
     msg["To"] = to
 
     body = MIMEText(
-        f"""<html><body>
+        """<html><body>
         <h3>微信公众号扫码登录</h3>
         <p>请使用<b>微信</b>扫描下方二维码，即可登录微信公众号后台。</p>
         <p><img src="cid:qrcode" style="max-width:400px;"/></p>
@@ -108,7 +108,7 @@ def send_timeout_notification(to_addr: Optional[str] = None) -> bool:
     to = to_addr or email_acct
 
     msg = MIMEText(
-        f"""<html><body>
+        """<html><body>
         <h3>⏰ 扫码登录超时</h3>
         <p>微信公众号登录二维码已过期（6分钟超时）。</p>
         <p>如需重新登录，请再次运行扫码命令。</p>
