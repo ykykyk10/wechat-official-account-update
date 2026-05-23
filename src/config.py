@@ -1,8 +1,7 @@
-"""
-Unified project configuration loader.
+"""Unified project configuration loader.
 
 Load priority: environment variable > config.json > default value
-BASE_DIR auto-detection: Docker container (/app) vs host machine (~/.hermes/workspace-dev/wechat_publish)
+BASE_DIR auto-detection: Docker container (/app) vs host machine.
 """
 
 import json
@@ -82,6 +81,26 @@ AUTHOR_NAME: str = get("AUTHOR_NAME", "铁拳无敌孙南山")
 
 # ── Collection (article tag) name ────────────────────────────────────
 COLLECTION_NAME: str = get("COLLECTION_NAME", "雅思英文文章")
+
+# ── AI / Cover generation ───────────────────────────────────────────
+ZHIPU_API_KEY: str = get("ZHIPU_API_KEY", "")
+GEMINI_API_KEY: str = get("GEMINI_API_KEY", "")
+
+# ── Prompt generation (OpenAI-compatible / Anthropic / Gemini) ───────
+PROMPT_API_BASE_URL: str = get("PROMPT_API_BASE_URL", "")
+PROMPT_API_KEY: str = get("PROMPT_API_KEY", "")
+PROMPT_MODEL: str = get("PROMPT_MODEL", "gpt-4o-mini")
+
+# ── Cover image generation (OpenAI-compatible / CogView) ─────────────
+COVER_API_BASE_URL: str = get("COVER_API_BASE_URL", "")
+COVER_API_KEY: str = get("COVER_API_KEY", "")
+COVER_MODEL: str = get("COVER_MODEL", "dall-e-3")
+COVER_SIZE: str = get("COVER_SIZE", "1792x1024")
+
+# ── SMTP for email sending (login QR code, notifications) ────────────
+SMTP_SERVER: str = get("SMTP_SERVER", "")
+SMTP_PORT: str = get("SMTP_PORT", "465")
+
 
 # ── Directory assurance ─────────────────────────────────────────────
 def ensure_dirs() -> None:

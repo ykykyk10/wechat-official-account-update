@@ -17,7 +17,7 @@ from src.content_processor import extract_text_from_html
 # ── Configuration ───────────────────────────────────────────────────
 EMAIL_ACCOUNT = get("EMAIL_ACCOUNT")
 EMAIL_PASSWORD = get("EMAIL_PASSWORD")
-IMAP_SERVER = get("IMAP_SERVER", "imap.qq.com")
+IMAP_SERVER = get("IMAP_SERVER", "")
 IMAP_PORT = int(get("IMAP_PORT", 993))
 QINGYAN_FOLDER = get("QINGYAN_FOLDER")
 
