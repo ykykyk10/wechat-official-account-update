@@ -15,4 +15,7 @@ EXIT_CODE=$?
 # 清理兜底杀进程
 kill $KILLER_PID 2>/dev/null || true
 
+# 清理孤儿容器：timeout 可能杀死 docker compose run 但未执行 --rm
+docker compose rm -f -s wechat-publisher 2>/dev/null || true
+
 exit $EXIT_CODE
