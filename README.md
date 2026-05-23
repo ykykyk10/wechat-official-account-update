@@ -71,63 +71,74 @@ wechat_publish/
 
 ## 配置指南
 
-### 1. config.json（必需）
+### 邮箱配置（IMAP + SMTP）
 
-创建 `config.json`（可参考 `config.example.json`）：
+本项目需要邮箱来：① 提取「清言日报」邮件（IMAP）② 发送登录二维码（SMTP）。
 
-```json
-{
-  "EMAIL_ACCOUNT": "your_email@qq.com",
-  "EMAIL_PASSWORD": "your_auth_code",
-  "IMAP_SERVER": "imap.qq.com",
-  "IMAP_PORT": 993,
-  "QINGYAN_FOLDER": "your_qingyan_imap_folder"
-}
+支持任意 IMAP/SMTP 邮箱。以下为常见邮箱的配置：
+
+| 邮箱 | IMAP 地址 | IMAP 端口 | SMTP 地址 | SMTP 端口 |
+|------|-----------|-----------|-----------|-----------|
+| QQ邮箱 | imap.qq.com | 993 | smtp.qq.com | 465 |
+| Gmail | imap.gmail.com | 993 | smtp.gmail.com | 587 |
+| Outlook | outlook.office365.com | 993 | smtp.office365.com | 587 |
+| 163邮箱 | imap.163.com | 993 | smtp.163.com | 465 |
+
+**EMAIL_PASSWORD 获取方式：**
+- QQ邮箱：设置 → 账户 → POP3/IMAP/SMTP服务 → 生成授权码
+- Gmail：设置 → 转发和POP/IMAP → 启用IMAP + Google账号 → 安全 → 应用专用密码
+- Outlook：设置 → 邮件 → 同步邮件 → POP和IMAP → 启用IMAP
+- 163邮箱：设置 → POP3/SMTP/IMAP → 开启IMAP/SMTP → 新增授权码
+
+### AI 封面生成（可选）
+
+封面生成分为两步：① 生成封面 Prompt（文字描述）② 根据 Prompt 生成封面图片。
+
+#### Step A: 生成封面 Prompt（三选一）
+
+**方案 1：OpenAI 兼容格式（推荐）**
+支持 OpenAI、OpenRouter、Groq、DeepSeek、Together AI 等。
+```env
+PROMPT_API_BASE_URL=https://api.openai.com/v1
+PROMPT_API_KEY=sk-your-key-here
+PROMPT_MODEL=gpt-4o-mini
 ```
 
-| 字段 | 说明 | 获取方式 |
-|------|------|---------|
-| `EMAIL_ACCOUNT` | QQ 邮箱地址 | 你的 QQ 号 `@qq.com` |
-| `EMAIL_PASSWORD` | IMAP 授权码 | QQ 邮箱 → 设置 → 账户 → POP3/IMAP/SMTP 服务 → 生成授权码 |
-| `IMAP_SERVER` | IMAP 服务器（默认 `imap.qq.com`） | QQ 邮箱官方 |
-| `IMAP_PORT` | IMAP 端口（默认 `993`，SSL） | QQ 邮箱官方 |
-| `QINGYAN_FOLDER` | 清言日报邮件所在文件夹名 | 见下方说明 |
-
-#### 如何获取 QINGYAN_FOLDER
-
-在 config.json 中以**原始编码**形式指定，而非以明文中文设置。方法：
-
-**方法一：通过邮箱设置（推荐）**
-
-1. 登录 QQ 邮箱网页版
-2. 在左侧文件夹列表中，将「清言日报」邮件**拖曳到「收件箱」**（推荐），然后将 `QINGYAN_FOLDER` 设为 `"INBOX"`
-3. 或者，右键「清言日报」文件夹 →「重命名」→ 改为纯英文名（如 `qingyan`），再将 `QINGYAN_FOLDER` 设为 `"qingyan"`
-
-**方法二：使用原始 IMAP 编码（不推荐）**
-
-如果你保留中文文件夹名，需要用 IMAP UTF-7 编码。中文「清言日报」的编码示例：
-```
-&UXZO1mWHTvZZOQ-/&ZnqMMW4FigA-
-```
-但此编码因邮箱语言设置不同而异，不建议手动推断。推荐使用方法一简化设置。
-
-### 2. .env（可选但有更好）
-
-创建 `.env`（可参考 `.env.example`）：
-
-```bash
-# 智谱AI API Key — 用于 AI 封面图生成
-# 获取：https://open.bigmodel.cn/ → API Keys
-ZHIPU_API_KEY=your_api_key_here
-
-# Google Gemini API Key — 封面 prompt 增强（可选）
-# 获取：https://aistudio.google.com/ → API Keys
-# 不设置则使用模板式 prompt
-# GEMINI_API_KEY=your_gemini_key_here
+**方案 2：Anthropic 格式**
+支持 Claude 系列模型。
+```env
+PROMPT_API_BASE_URL=https://api.anthropic.com/v1
+PROMPT_API_KEY=sk-ant-your-key-here
+PROMPT_MODEL=claude-3-haiku-20240307
 ```
 
-- **ZHIPU_API_KEY**：必需（建议）—— 无此 Key 时使用渐变 fallback 封面（纯色渐变 + 标题文字）
-- **GEMINI_API_KEY**：可选 —— 让封面 prompt 更贴合文章内容，Gemini 会生成 100~200 字的中文场景描述
+**方案 3：Google Gemini（旧方案，向下兼容）**
+获取路径：https://aistudio.google.com/ → API Keys
+```env
+GEMINI_API_KEY=your_gemini_key_here
+```
+
+优先级：OpenAI → Anthropic → Gemini → 模板（都不设置时使用内置模板）
+
+#### Step B: 生成封面图片（三选一）
+
+**方案 1：OpenAI 兼容格式（推荐）**
+支持 OpenAI DALL-E 3、OpenRouter 等图像生成 API。
+```env
+COVER_API_BASE_URL=https://api.openai.com/v1
+COVER_API_KEY=sk-your-key-here
+COVER_MODEL=dall-e-3
+COVER_SIZE=1792x1024
+```
+
+**方案 2：智谱 CogView（旧方案，向下兼容）**
+获取路径：https://open.bigmodel.cn/ → API Keys
+```env
+ZHIPU_API_KEY=your_zhipu_key_here
+```
+
+**方案 3：都不设置**
+自动使用渐变 fallback 封面（纯色渐变 + 标题文字）。
 
 ### 3. Docker 镜像构建
 
@@ -140,17 +151,21 @@ docker compose build
 
 构建时间约 3~5 分钟，后续只需在有变更时重构建。
 
-### 4. 扫码登录（首次必需）
+### 2. 首次使用：扫码登录（自动发邮件）
 
-发布脚本需要微信公众平台的登录态：
+首次使用需要扫码登录微信公众号后台。登录二维码会自动发送到你的邮箱：
 
 ```bash
-sudo docker compose run --rm wechat-publisher python3 /app/scripts/wechat_auth_capture.py
+docker compose run --rm wechat-publisher python3 /app/scripts/wechat_auth_capture.py
 ```
 
-此命令会启动可见浏览器 → 显示二维码 → 你用微信扫码 → 登录态自动保存到 `auth/mp_weixin_auth.json`。
-
-**注意：** 登录态有效期约 2 小时（微信安全策略），过期后发布脚本会自动检测并报错，届时需要重新扫码。
+流程说明：
+1. 运行命令后，系统以 headless 模式打开浏览器
+2. 自动截取登录二维码，**通过 SMTP 发送到你的邮箱**（即 .env 中设置的 EMAIL_ACCOUNT）
+3. 终端显示：`✅ 二维码已发送至 your@email.com，请用微信扫描登录`
+4. 查收邮件，用**微信**扫描二维码
+5. 扫码成功后，登录态自动保存（auth/mp_weixin_auth.json），后续无需重复登录
+6. 二维码有效期为 **6 分钟**，超时会发送超时通知邮件
 
 ### 5. 检查登录态
 
