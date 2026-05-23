@@ -63,12 +63,21 @@ wechat_publish/
 
 ## 环境变量
 
-| 变量 | 说明 | 必需 |
-|------|------|------|
+| 变量 | 说明 | Agent 获取方式 |
+|------|------|--------------|
+| `PROMPT_API_BASE_URL` | 封面 Prompt 生成 API 地址（OpenAI / Anthropic 格式） | 用户根据供应商配置 |
+| `PROMPT_API_KEY` | 封面 Prompt 生成 API Key | 用户自行提供 |
+| `PROMPT_MODEL` | 封面 Prompt 生成模型名 | 默认：gpt-4o-mini |
+| `COVER_API_BASE_URL` | 封面图生成 API 地址（OpenAI 格式） | 用户根据供应商配置 |
+| `COVER_API_KEY` | 封面图生成 API Key | 用户自行提供 |
+| `COVER_MODEL` | 封面图生成模型名 | 默认：dall-e-3 |
+| `COVER_SIZE` | 封面图尺寸 | 默认：1792x1024 |
+| `SMTP_SERVER` | SMTP 地址（用于发送登录二维码邮件） | 见 README.md IMAP/SMTP 表格 |
+| `SMTP_PORT` | SMTP 端口（465 SSL / 587 TLS） | 默认：465 |
 | `ZHIPU_API_KEY` | 智谱AI API Key（CogView-3-Flash 封面生成） | ✅ 建议设置，否则渐变回退 |
-| `GEMINI_API_KEY` | Google Gemini API Key（封面 prompt 增强） | ❌ 可选，无则用模板 prompt |
-| `EMAIL_ACCOUNT` | QQ邮箱地址（也可放 config.json） | ❌ 可被 config.json 替代 |
-| `EMAIL_PASSWORD` | QQ邮箱 IMAP 授权码（也可放 config.json） | ❌ 可被 config.json 替代 |
+| `GEMINI_API_KEY` | Google Gemini API Key（封面 prompt 增强，旧方案） | ❌ 可选，无则用模板 prompt |
+| `EMAIL_ACCOUNT` | 邮箱地址（也可放 config.json） | ❌ 可被 config.json 替代 |
+| `EMAIL_PASSWORD` | 邮箱 IMAP 授权码（也可放 config.json） | ❌ 可被 config.json 替代 |
 
 **配置优先级：** 环境变量（大写） > config.json > 默认值
 
@@ -82,9 +91,13 @@ wechat_publish/
   "EMAIL_PASSWORD": "your_auth_code",
   "IMAP_SERVER": "imap.qq.com",
   "IMAP_PORT": 993,
+  "SMTP_SERVER": "smtp.qq.com",
+  "SMTP_PORT": 465,
   "QINGYAN_FOLDER": "your_qingyan_imap_folder"
 }
 ```
+
+> `SMTP_SERVER` 和 `SMTP_PORT` 用于发送登录二维码邮件（详见下文「首次使用：扫码登录」）。
 
 ### 如何获取 QINGYAN_FOLDER
 
@@ -105,7 +118,7 @@ cd /home/yangkun/.hermes/workspace-dev/wechat_publish
 # ── 首次构建 ──
 docker compose build
 
-# ── 扫码登录（首次/过期） ──
+# ── 扫码登录（首次/过期，二维码发至邮箱） ──
 sudo docker compose run --rm wechat-publisher python3 /app/scripts/wechat_auth_capture.py
 
 # ── 检查登录态 ──
@@ -198,7 +211,7 @@ else:
 | EXPIRED | 被重定向到登录页 / cookie 不存在 | 重新扫码 |
 | BLOCKED | 验证码 / 账号异常提示 | 手动处理微信后台 |
 
-**扫码频率：** 微信登录态约 2 小时过期。建议 cron 发布前先检查登录态，或设置每 2 小时自动刷新。
+**扫码频率：** 微信登录态约 2 小时过期。建议 cron 发布前先检查登录态，或设置每 2 小时自动刷新。登录二维码会发送至你的邮箱，扫码登录全程无需显示器。
 
 ## .gitignore 规则（2026-05-21）
 
