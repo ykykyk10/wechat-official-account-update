@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Debug v2: dig into editor DOM structure."""
-import asyncio, re, json
+import asyncio
+import re
 from playwright.async_api import async_playwright
 from playwright_stealth import Stealth
 async def stealth(page):
@@ -89,7 +90,7 @@ async def main():
         print(editor_html[:5000])
 
         # Check if there's a different editor URL pattern
-        print(f"--- CURRENT URL ---")
+        print("--- CURRENT URL ---")
         print(page.url)
 
         await browser.close()

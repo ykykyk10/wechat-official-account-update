@@ -1,89 +1,125 @@
 #!/usr/bin/env python3
-"""
-微信公众号扫码登录凭据抓取脚本
+"""WeChat MP QR code login via email — headless mode.
+
+Captures the QR code from the WeChat login page in headless browser,
+sends it to the user email, waits for scan (6 min timeout).
 """
 
 import asyncio
 import os
-import logging
+import re
+import sys
 from playwright.async_api import async_playwright
 
-# Configuration
-if os.path.isdir("/app/scripts"):
-    BASE_DIR = "/app"
-else:
-    BASE_DIR = os.path.expanduser("~/.hermes/workspace-dev/wechat_publish")
-AUTH_DATA_DIR = os.path.join(BASE_DIR, "auth")
-AUTH_DATA_PATH = os.path.join(AUTH_DATA_DIR, "mp_weixin_auth.json")
-QRCODE_PATH = os.path.join(AUTH_DATA_DIR, "qrcode.png")
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger("wechat_auth_capture")
+from src.config import AUTH_DIR, AUTH_DATA_PATH
+from src.email_sender import send_qrcode_email, send_timeout_notification
 
-async def capture_auth():
-    os.makedirs(AUTH_DATA_DIR, exist_ok=True)
-    
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=False) # 需要可视化扫码
-        context = await browser.new_context(user_agent=USER_AGENT)
-        page = await context.new_page()
-        
-        # stealth 反检测
+QRCODE_PATH = os.path.join(AUTH_DIR, "qrcode.png")
+
+
+async def _apply_stealth(page) -> None:
+    """Apply Playwright stealth to avoid bot detection."""
+    try:
         from playwright_stealth import Stealth
         s = Stealth()
         await s.apply_stealth_async(page)
-        
-        logger.info("正在导航至微信公众号登录页...")
-        await page.goto("https://mp.weixin.qq.com/")
-        
-        # 增加多种可能的二维码选择器，提高鲁棒性
-        qr_selectors = [".login_scan__qrcode", "img[src*='qrcode']", ".qrcode-container img"]
+    except ImportError:
+        pass
+
+
+async def capture_auth() -> None:
+    os.makedirs(AUTH_DIR, exist_ok=True)
+
+    from src.config import setup_logging
+    logger = setup_logging("wechat_auth_capture")
+
+    logger.info("🚀 启动浏览器（headless模式）...")
+
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=True)
+        context = await browser.new_context(
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        )
+        page = await context.new_page()
+        await _apply_stealth(page)
+
+        logger.info("🌐 正在导航至微信公众号登录页...")
+        await page.goto("https://mp.weixin.qq.com/", wait_until="networkidle")
+
+        qr_selectors = [
+            ".login_scan__qrcode",
+            "img[src*=qrcode]",
+            ".qrcode-container img",
+        ]
         qr_element = None
         for selector in qr_selectors:
             try:
                 await page.wait_for_selector(selector, timeout=5000)
                 qr_element = page.locator(selector).first
-                logger.info(f"使用选择器 {selector} 成功定位二维码")
+                logger.info("📸 定位二维码: %s", selector)
                 break
             except Exception:
                 continue
-        
+
         if not qr_element:
-            logger.error("所有尝试的选择器均未能定位到二维码")
+            logger.error("❌ 无法定位二维码元素")
             await browser.close()
-            return
+            sys.exit(1)
 
         try:
-            # 截图保存二维码
             await qr_element.screenshot(path=QRCODE_PATH)
-            logger.info(f"二维码已保存至: {QRCODE_PATH}")
-            
-            # 简单验证二维码文件大小
-            if os.path.getsize(QRCODE_PATH) < 1000:
-                logger.warning("警告: 二维码图片大小异常，可能未正确捕获。")
-            
+            logger.info("📸 二维码截图已保存: %s", QRCODE_PATH)
         except Exception as e:
-            logger.error(f"保存二维码图片失败: {e}")
+            logger.error("❌ 二维码截图失败: %s", e)
             await browser.close()
-            return
+            sys.exit(1)
 
-        logger.info("请使用手机扫描二维码。监控登录成功中...")
-        
-        # 轮询检查是否登录成功 (URL 从 login 变为主页)
+        logger.info("📧 正在发送二维码邮件...")
+        sent = send_qrcode_email(QRCODE_PATH)
+        if not sent:
+            logger.error("❌ 二维码邮件发送失败，请检查 SMTP 配置")
+            print("❌ 二维码邮件发送失败，请检查 .env 中的 SMTP_SERVER / EMAIL_ACCOUNT / EMAIL_PASSWORD")
+            await browser.close()
+            sys.exit(1)
+
+        from src.config import get
+        user_email = get("EMAIL_ACCOUNT", "your邮箱")
+        print("")
+        print(f"✅ 二维码已发送至 {user_email}")
+        print("📱 请用微信扫描邮件中的二维码完成登录")
+        print("⏱️  二维码有效期为 6 分钟，超时后需重新运行")
+        print("")
+
+        logger.info("⏳ 等待扫码（6分钟超时）...")
         try:
-            await page.wait_for_url("**/cgi-bin/home?t=home/index**", timeout=300000) # 5分钟超时
-            logger.info("扫码成功，正在保存登录状态...")
-            
-            # 保存存储状态
-            await context.storage_state(path=AUTH_DATA_PATH)
-            logger.info(f"登录态已保存至: {AUTH_DATA_PATH}")
-            
-        except Exception as e:
-            logger.error(f"登录失败或超时: {e}")
-        
+            await page.wait_for_url(
+                re.compile(r"/cgi-bin/home\?t=home/index"), timeout=360000
+            )
+            logger.info("✅ 扫码成功！")
+
+            try:
+                await context.storage_state(path=AUTH_DATA_PATH)
+                logger.info("💾 登录态已保存至: %s", AUTH_DATA_PATH)
+            except Exception as e:
+                logger.error("保存登录态失败: %s", e)
+
+            print("✅ 扫码成功，登录态已保存")
+
+        except Exception:
+            logger.warning("⏰ 扫码超时（6分钟）")
+            send_timeout_notification()
+            print(f"⏰ 二维码已过期（6分钟超时），超时通知已发送至 {user_email}")
+            print("🔄 如需重新登录，请再次运行此命令")
+            await browser.close()
+            sys.exit(1)
+
         finally:
             await browser.close()
+
+    sys.exit(0)
+
 
 if __name__ == "__main__":
     asyncio.run(capture_auth())

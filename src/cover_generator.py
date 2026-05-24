@@ -16,6 +16,7 @@ Phase 2 upgrades:
   - Brand "清言日报" overlay on fallback covers
 """
 
+import base64
 import hashlib
 import json
 import logging
@@ -192,29 +193,58 @@ def _theme_config(theme: str) -> dict[str, Any]:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# AI cover generation (CogView-3-Flash)
+# AI cover generation (multi-provider)
 # ═══════════════════════════════════════════════════════════════════
 
 
 def _generate_ai_cover(
     title: str, content_text: str, theme: str, title_hash: str
 ) -> str | None:
+    """Generate cover using best available provider.
+
+    Priority:
+      1. OpenAI-compatible image API (COVER_API_*)
+      2. CogView-3-Flash via ZHIPU_API_KEY
+      3. None (caller falls back to gradient)
+    """
+    # Try generic OpenAI-compatible image API first
+    cover_api_key = get("COVER_API_KEY", "")
+    cover_base_url = get("COVER_API_BASE_URL", "")
+    if cover_api_key and cover_base_url:
+        logger.info("Trying OpenAI-compatible image API")
+        cover_path = _generate_cover_via_openai_image(
+            title, content_text, theme, title_hash,
+            cover_api_key, cover_base_url,
+        )
+        if cover_path:
+            return cover_path
+
+    # Try CogView (existing ZHIPU flow)
+    zhipu_key = get("ZHIPU_API_KEY", "")
+    if zhipu_key:
+        logger.info("Trying CogView image API")
+        prompt = _build_enhanced_prompt(title, content_text, theme)
+        cover_path = _generate_cover_via_cogview(
+            title, theme, title_hash, prompt, zhipu_key,
+        )
+        if cover_path:
+            return cover_path
+
+    logger.info("No AI cover provider succeeded")
+    return None
+
+
+def _generate_cover_via_cogview(
+    title: str, theme: str, title_hash: str, prompt: str, api_key: str,
+) -> str | None:
     """Generate cover via CogView-3-Flash API with retry."""
-    api_key = os.environ.get("ZHIPU_API_KEY") or get("ZHIPU_API_KEY")
-    if not api_key:
-        logger.info("ZHIPU_API_KEY not set, skipping AI cover")
-        return None
-
-    prompt = _build_prompt(title, content_text, theme)
-
     for attempt in range(1, MAX_RETRIES + 1):
         try:
             logger.info(
-                "AI cover attempt %d/%d theme=%s title=%s",
+                "CogView attempt %d/%d theme=%s title=%s",
                 attempt, MAX_RETRIES, theme, title[:40],
             )
 
-            # Prepare request body
             body: dict[str, Any] = {
                 "model": "cogview-3-flash",
                 "prompt": prompt,
@@ -222,7 +252,6 @@ def _generate_ai_cover(
                 "size": "1440x720",
             }
 
-            # Watermark control via config (default: enabled per policy)
             watermark = get("ZHIPU_WATERMARK_ENABLED", "true")
             if watermark.lower() == "false":
                 body["watermark_enabled"] = False
@@ -237,10 +266,9 @@ def _generate_ai_cover(
                 timeout=60,
             )
 
-            # Log content filter info when present
             if not resp.ok:
                 logger.warning(
-                    "API error: %d %s", resp.status_code, resp.text[:300]
+                    "CogView API error: %d %s", resp.status_code, resp.text[:300]
                 )
                 if attempt < MAX_RETRIES:
                     wait = RETRY_DELAY * attempt
@@ -251,7 +279,6 @@ def _generate_ai_cover(
 
             data = resp.json()
 
-            # Log content filter
             content_filter = data.get("content_filter", [])
             if content_filter:
                 for cf in content_filter:
@@ -265,15 +292,15 @@ def _generate_ai_cover(
                             "image may be affected"
                         )
 
-            image_url = data.get("data", [{}])[0].get("url")
+            image_url = (data.get("data") or [{}])[0].get("url")
             if not image_url:
-                logger.error("No image URL in response: %s", data)
+                logger.error("No image URL in response")
                 if attempt < MAX_RETRIES:
                     time.sleep(RETRY_DELAY)
                     continue
                 return None
 
-            logger.info("Downloading generated image...")
+            logger.info("Downloading CogView generated image...")
             img_resp = requests.get(image_url, timeout=120)
             img_resp.raise_for_status()
 
@@ -282,18 +309,97 @@ def _generate_ai_cover(
             img = _center_crop(img, COVER_WIDTH, COVER_HEIGHT)
             img.save(save_path, "JPEG", quality=95)
 
-            logger.info("AI cover saved: %s (theme=%s)", save_path, theme)
+            logger.info("CogView cover saved: %s (theme=%s)", save_path, theme)
             return save_path
 
         except requests.RequestException as e:
             logger.warning(
-                "Attempt %d/%d failed: %s", attempt, MAX_RETRIES, e
+                "CogView attempt %d/%d failed: %s", attempt, MAX_RETRIES, e
             )
             if attempt < MAX_RETRIES:
                 time.sleep(RETRY_DELAY * attempt)
         except Exception as e:
-            logger.error("AI cover generation error: %s", e)
+            logger.error("CogView cover generation error: %s", e)
             return None
+
+    return None
+
+
+def _generate_cover_via_openai_image(
+    title: str, content_text: str, theme: str, title_hash: str,
+    api_key: str, base_url: str,
+) -> str | None:
+    """Generate cover via OpenAI-compatible image generation API.
+
+    Supports: OpenAI DALL-E 3, OpenRouter image models, etc.
+    """
+    model = get("COVER_MODEL", "dall-e-3")
+    size = get("COVER_SIZE", "1792x1024")
+    api_base_url = base_url.rstrip("/")
+
+    prompt = _build_enhanced_prompt(title, content_text, theme)
+
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            url = f"{api_base_url}/images/generations"
+            body = {
+                "model": model,
+                "prompt": prompt,
+                "n": 1,
+                "size": size,
+            }
+            resp = requests.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=body,
+                timeout=60,
+            )
+            if not resp.ok:
+                logger.warning(
+                    "Image API error: %d %s", resp.status_code, resp.text[:300]
+                )
+                if attempt < MAX_RETRIES:
+                    time.sleep(RETRY_DELAY * attempt)
+                    continue
+                return None
+
+            data = resp.json()
+            image_url = ""
+            img_data = data.get("data", [{}])[0]
+            if "url" in img_data:
+                image_url = img_data["url"]
+            elif "b64_json" in img_data:
+                img = Image.open(BytesIO(base64.b64decode(img_data["b64_json"])))
+                img = _center_crop(img, COVER_WIDTH, COVER_HEIGHT)
+                cover_path = os.path.join(COVERS_DIR, f"cover_{title_hash}.jpg")
+                os.makedirs(COVERS_DIR, exist_ok=True)
+                img.save(cover_path, "JPEG", quality=95)
+                logger.info("Cover saved from b64: %s", cover_path)
+                return cover_path
+
+            if not image_url:
+                logger.error("No image URL in response")
+                continue
+
+            logger.info("Downloading generated image...")
+            img_resp = requests.get(image_url, timeout=120)
+            img_resp.raise_for_status()
+
+            cover_path = os.path.join(COVERS_DIR, f"cover_{title_hash}.jpg")
+            with open(cover_path, "wb") as f:
+                f.write(img_resp.content)
+            logger.info("Cover saved: %s", cover_path)
+            return cover_path
+
+        except Exception as e:
+            logger.error(
+                "Image generation attempt %d/%d failed: %s", attempt, MAX_RETRIES, e
+            )
+            if attempt < MAX_RETRIES:
+                time.sleep(RETRY_DELAY * attempt)
 
     return None
 
@@ -311,7 +417,7 @@ def _generate_gemini_prompt(title: str, content_text: str = "") -> str | None:
     Returns:
         A detailed Chinese prompt string, or None on failure.
     """
-    api_key = os.environ.get("GEMINI_API_KEY") or get("GEMINI_API_KEY")
+    api_key = get("GEMINI_API_KEY", "")
     if not api_key:
         logger.info("GEMINI_API_KEY not set, skipping Gemini prompt")
         return None
@@ -377,24 +483,161 @@ def _generate_gemini_prompt(title: str, content_text: str = "") -> str | None:
         return None
 
 
-def _build_prompt(title: str, content_text: str, theme: str) -> str:
-    """Build a cover image prompt for CogView-3-Flash.
+def _generate_prompt_via_openai(title: str, content_text: str = "") -> str | None:
+    """Generate cover prompt via OpenAI-compatible chat completion API.
 
-    Priority:
-      1. Gemini-generated prompt (if GEMINI_API_KEY is set)
-      2. Theme-aware template-based prompt (fallback)
+    Calls the configured PROMPT_API_BASE_URL/chat/completions endpoint.
+    Supports OpenAI, OpenRouter, Groq, DeepSeek, Together AI, etc.
+    """
+    api_key = get("PROMPT_API_KEY", "")
+    base_url = get("PROMPT_API_BASE_URL", "")
+    model = get("PROMPT_MODEL", "gpt-4o-mini")
+    if not api_key or not base_url:
+        return None
+
+    base_url = base_url.rstrip("/")
+    url = f"{base_url}/chat/completions"
+
+    instruction = (
+        "你是一个专业的封面设计师。根据以下文章标题，生成一段精美的AI绘图prompt"
+        "（中文，100-200字），用于生成微信公众号封面图。\n\n"
+        "要求：900x500比例，不使用文字排版，用抽象视觉元素表达主题，"
+        "色彩搭配和谐，构图干净有层次感，传递文章核心氛围。\n\n"
+        f"文章标题：{title}\n"
+    )
+    if content_text:
+        instruction += f"\n文章内容摘要（参考主题）：{content_text[:500]}\n"
+    instruction += (
+        "\n请直接输出prompt本身，不要包含解释、不要加引号、不要加'prompt:'前缀。"
+        "prompt应当包含：整体风格描述、主色调、构图方式、视觉主体、氛围渲染。"
+    )
+
+    try:
+        resp = requests.post(
+            url,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": instruction}],
+                "temperature": 0.7,
+                "max_tokens": 300,
+            },
+            timeout=15,
+        )
+        if not resp.ok:
+            logger.warning(
+                "OpenAI prompt API error: %d %s", resp.status_code, resp.text[:200]
+            )
+            return None
+        data = resp.json()
+        prompt = (
+            data.get("choices", [{}])[0]
+            .get("message", {})
+            .get("content", "")
+        ).strip()
+        if prompt:
+            logger.info(
+                "OpenAI prompt generated (%d chars): %.80s...",
+                len(prompt), prompt,
+            )
+            return prompt
+        logger.warning("OpenAI prompt returned empty")
+        return None
+    except Exception as e:
+        logger.warning("OpenAI prompt request failed: %s", e)
+        return None
+
+
+def _generate_prompt_via_anthropic(title: str, content_text: str = "") -> str | None:
+    """Generate cover prompt via Anthropic Messages API."""
+    api_key = get("PROMPT_API_KEY", "")
+    base_url = get("PROMPT_API_BASE_URL", "")
+    model = get("PROMPT_MODEL", "claude-3-haiku-20240307")
+    if not api_key or not base_url:
+        return None
+
+    base_url = base_url.rstrip("/")
+    url = f"{base_url}/messages"
+
+    instruction = (
+        "你是一个专业的封面设计师。根据以下文章标题，生成一段精美的AI绘图prompt"
+        "（中文，100-200字），用于生成微信公众号封面图。\n\n"
+        "要求：900x500比例，不使用文字排版，用抽象视觉元素表达主题，"
+        "色彩搭配和谐，构图干净有层次感，传递文章核心氛围。\n\n"
+        f"文章标题：{title}\n"
+    )
+    if content_text:
+        instruction += f"\n文章内容摘要（参考主题）：{content_text[:500]}\n"
+    instruction += (
+        "\n请直接输出prompt本身，不要包含解释、不要加引号、不要加'prompt:'前缀。"
+        "prompt应当包含：整体风格描述、主色调、构图方式、视觉主体、氛围渲染。"
+    )
+
+    try:
+        resp = requests.post(
+            url,
+            headers={
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "max_tokens": 300,
+                "messages": [{"role": "user", "content": instruction}],
+            },
+            timeout=15,
+        )
+        if not resp.ok:
+            logger.warning(
+                "Anthropic prompt API error: %d %s", resp.status_code, resp.text[:200]
+            )
+            return None
+        data = resp.json()
+        prompt = (
+            data.get("content", [{}])[0].get("text", "")
+        ).strip()
+        if prompt:
+            logger.info(
+                "Anthropic prompt generated (%d chars): %.80s...",
+                len(prompt), prompt,
+            )
+            return prompt
+        logger.warning("Anthropic prompt returned empty")
+        return None
+    except Exception as e:
+        logger.warning("Anthropic prompt request failed: %s", e)
+        return None
+
+
+def _build_enhanced_prompt(title: str, content_text: str, theme: str) -> str:
+    """Build enhanced prompt using provider specified by PROMPT_PROVIDER."""
+    provider = get("PROMPT_PROVIDER", "").lower()
+    if provider == "anthropic":
+        prompt = _generate_prompt_via_anthropic(title, content_text)
+    else:
+        prompt = _generate_prompt_via_openai(title, content_text)
+    if prompt:
+        return prompt
+
+    prompt = _generate_gemini_prompt(title, content_text)
+    if prompt:
+        return prompt
+
+    return _build_template_prompt(title, content_text, theme)
+
+
+def _build_template_prompt(title: str, content_text: str, theme: str) -> str:
+    """Build a theme-aware template-based prompt (fallback).
 
     Incorporates:
       - Thematic style from detected theme
       - Title as the core subject
       - Key vocabulary from article (for visual motifs)
     """
-    # Try Gemini first for richer, context-aware prompts
-    gemini_prompt = _generate_gemini_prompt(title, content_text)
-    if gemini_prompt:
-        logger.info("Using Gemini-generated prompt for cover")
-        return gemini_prompt
-
     cfg = _theme_config(theme)
     style_desc = cfg["prompt"]
 
